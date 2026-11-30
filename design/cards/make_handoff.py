@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import zipfile
 ROOT=Path(__file__).resolve().parents[2]
-files=[ROOT/'docs'/name for name in ('CARD_DESIGN.md','CARD_INFORMATION_CONTRACT.md','CARD_CONTENT_EXAMPLES.md','RULES_DRAFT.md','REQUIREMENTS.md','UX_CONTENT_PLAN.md')]
+files=[ROOT/'docs'/name for name in ('CARD_DESIGN.md','CARD_ART_AI_INSTRUCTIONS.md','CARD_STUDIO_REVIEW.md','Game_Lore.md','CARD_INFORMATION_CONTRACT.md','CARD_CONTENT_EXAMPLES.md','RULES_DRAFT.md','REQUIREMENTS.md','UX_CONTENT_PLAN.md')]
 files += [p for p in (ROOT/'design/cards').rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix not in ('.pyc','.zip')]
 files += [ROOT/'tests/test_card_templates.py']
 files=sorted(set(files))

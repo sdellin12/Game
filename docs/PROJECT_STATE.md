@@ -1,16 +1,18 @@
 # The Crucible - Resume Here
-Updated: 2026-11-24
+Updated: 2026-11-30
 
 ## Current checkpoint
 - Branch: feature/combat-coverage-and-timing; draft PR #2.
-- Latest checkpoint: card-based required choices, named order previews, visual hierarchy and keyboard guidance.
+- Latest checkpoint: AI illustration brief and verified Card Studio review; existing app checkpoint remains intact.
 - Combat lab: desktop, portable build, checkpoint runner and replay inspector.
 - Card templates: standard/full-art v1 complete; design/cards contains sources.
+- Art guidance: CARD_ART_AI_INSTRUCTIONS.md; source/visual findings: CARD_STUDIO_REVIEW.md.
 - Launch the local harness: python run_play.py from the Game repository directory.
-- Validation: 475 Windows tests pass; 66 docs/links/versions pass; 98 Python sources parse; 44 state lines.
+- Validation: 5 card-template + 2 doc tests pass; 68 docs/links pass; 98 Python sources parse; last full app suite 475.
 - Local practice is playable; production full-match coverage remains gated.
 
 ## Next implementation
+Art next: consistent model/profile selection and generation provenance; CARD_STUDIO_REVIEW.md.
 Budgeted policy fixes both known losses; fresh case wins 6/18 vs baseline 4/18, with one regression; live bots stay baseline.
 Owner deferred human testing: REQUIREMENTS.md; FAMILY_PLAYTEST.md is a future checklist.
 Recommended next: guided walkthrough and whole-flow focus/small-window checks; MATCH_UI_FLOW.md owns UI scope/limits.

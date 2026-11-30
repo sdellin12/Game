@@ -13,9 +13,11 @@ Start with PROJECT_STATE.md and AI_HANDOFF.md. Product decisions and rules have 
 | [docs/ARCHITECTURE_PROPOSAL.md](ARCHITECTURE_PROPOSAL.md) | Plan/specification | Read status banner; future scope is not implemented scope |
 | [docs/BALANCE_TESTER_PLAN.md](BALANCE_TESTER_PLAN.md) | Plan/specification | Read status banner; future scope is not implemented scope |
 | [docs/BUILD_PLAN.md](BUILD_PLAN.md) | Plan/specification | Read status banner; future scope is not implemented scope |
+| [docs/CARD_ART_AI_INSTRUCTIONS.md](CARD_ART_AI_INSTRUCTIONS.md) | Current guide | Copy-ready illustration direction, prompt templates and crop acceptance |
 | [docs/CARD_CONTENT_EXAMPLES.md](CARD_CONTENT_EXAMPLES.md) | Current guide | Illustrative template content |
 | [docs/CARD_DESIGN.md](CARD_DESIGN.md) | Current guide | Card template and content handoff |
 | [docs/CARD_INFORMATION_CONTRACT.md](CARD_INFORMATION_CONTRACT.md) | Current guide | Approved card-face information |
+| [docs/CARD_STUDIO_REVIEW.md](CARD_STUDIO_REVIEW.md) | Current guide | Verified local Card Studio state and follow-up gaps |
 | [docs/CHANGELOG.md](CHANGELOG.md) | Archive | Historical record; not current instructions |
 | [docs/COMBAT_LAB_QUICKSTART.md](COMBAT_LAB_QUICKSTART.md) | Current guide | Combat-only lab commands |
 | [docs/DECK_REFILL_DESIGN.md](DECK_REFILL_DESIGN.md) | Plan/specification | Read status banner; future scope is not implemented scope |

@@ -289,3 +289,7 @@ Added fixed table shortcuts with per-viewer location restoration, required-choic
 ## 2026-11-24 - Required choices, hierarchy and repository refresh
 
 Added card-based exact-count discards, refill life/penalty guidance and named damage/trigger order previews with NEXT markers. Paused choices cannot submit. Added semantic section/card/confirmation styles, keyboard section navigation, order movement and review cancellation. Seven new hidden Tk checks cover choice packets, IDs, pause/affordability and shortcut privacy. Updated README and all affected current guides, repository review and generated handoff index; historical evidence and separate local artwork are preserved. Full-suite setup fixes pass PYTHONPATH to subprocesses and explicitly select the developer UI in its constructor-bypassing legacy fixture. No engine/save/schema/bot changes.
+
+## 2026-11-30 - Card Studio review and AI art instructions
+
+Read the owner Card Studio handoff and active renderer, Studio, presets, fixture and batch sources. Inspected three illustrations and fresh isolated standard/full-art pairs. Added copy-ready art instructions, crop geometry, per-card prompts, model/profile cautions and acceptance checklist; documented verified Studio capabilities and concrete gaps without overwriting assets or running GPU jobs. Updated card-design/source guides and handoff generator to include the new briefs and canonical lore.

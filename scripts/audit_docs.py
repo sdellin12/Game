@@ -11,6 +11,8 @@ import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
 CURRENT={'README.md':'Repository entry point','Game_Lore.md':'Pointer to canonical lore',
+    'docs/CARD_ART_AI_INSTRUCTIONS.md':'Copy-ready illustration direction, prompt templates and crop acceptance',
+    'docs/CARD_STUDIO_REVIEW.md':'Verified local Card Studio state and follow-up gaps',
     'docs/MATCH_UI_FLOW.md':'Local match screen flow and presentation boundaries',
     'docs/REPOSITORY_REVIEW.md':'Continuity audit findings and handoff limits',
     'docs/PROJECT_STATE.md':'Current checkpoint and next task','docs/AI_HANDOFF.md':'AI continuation guide',

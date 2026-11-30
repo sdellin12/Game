@@ -19,6 +19,7 @@
 | Current private-save version, conversion and rollback | SAVE_FORMAT.md |
 | Current checkpoint, tests and next work | PROJECT_STATE.md |
 | Card face/layout contract | CARD_INFORMATION_CONTRACT.md and CARD_DESIGN.md |
+| AI illustration prompts and current Studio gaps | CARD_ART_AI_INSTRUCTIONS.md and CARD_STUDIO_REVIEW.md |
 | Current experiments and their limits | Named experiment note and generated table |
 | Future human-session preparation | FAMILY_PLAYTEST.md; timing deferred under REQUIREMENTS.md |
 | World and terminology | docs/Game_Lore.md; root Game_Lore.md is a pointer |
