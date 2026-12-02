@@ -1,13 +1,23 @@
 """Bounded jobs with atomic, version-pinned checkpoints and optional process workers."""
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import closing
 import json
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
 from crucible_core import CombatError
 from .cli import canonical, digest, engine_hash, matrix_scenarios, profiles, run_scenario
+
+_MAX_WINDOWS_WORKERS = 61
+
+
+def _platform_max_workers() -> int:
+    if os.name == "nt":
+        return _MAX_WINDOWS_WORKERS
+    return max(1, (os.cpu_count() or 1) * 4)
 
 
 def _execute_scenario(scenario: dict) -> tuple[str, str | None, str | None]:
@@ -65,8 +75,9 @@ def run_batch(
 
         pending = [(ordinal, scenario) for ordinal, scenario in enumerate(inputs) if ordinal not in saved]
         completed = 0
+        effective_workers = min(workers, len(pending), limit, _platform_max_workers()) if pending else 1
 
-        if workers == 1:
+        if effective_workers <= 1:
             for ordinal, scenario in pending:
                 request = control() if control else None
                 if request not in (None, "pause", "cancel"):
@@ -84,9 +95,10 @@ def run_batch(
                               "attempted_this_batch": completed})
                 if completed >= limit:
                     break
-        elif pending:
+        else:
             idx = 0
-            with ProcessPoolExecutor(max_workers=workers) as pool:
+            pool = ProcessPoolExecutor(max_workers=effective_workers)
+            try:
                 while idx < len(pending) and completed < limit:
                     request = control() if control else None
                     if request not in (None, "pause", "cancel"):
@@ -96,16 +108,40 @@ def run_batch(
                             progress({"status": "paused" if request == "pause" else "cancelled",
                                       "attempted_this_batch": completed})
                         break
-                    chunk_size = min(workers, limit - completed, len(pending) - idx)
+                    chunk_size = min(effective_workers, limit - completed, len(pending) - idx)
                     chunk = pending[idx : idx + chunk_size]
                     idx += chunk_size
-                    outcomes = list(pool.map(_execute_scenario, [s for _, s in chunk]))
-                    for (ordinal, _), (status, record, error) in zip(chunk, outcomes):
+                    futures = []
+                    pool_broken = False
+                    for ordinal, scenario in chunk:
+                        if pool_broken:
+                            futures.append((ordinal, None, "BrokenProcessPool: worker pool terminated"))
+                            continue
+                        try:
+                            futures.append((ordinal, pool.submit(_execute_scenario, scenario), None))
+                        except Exception as exc:
+                            pool_broken = True
+                            futures.append((ordinal, None, f"{type(exc).__name__}: {exc}"))
+                    for ordinal, fut, submit_err in futures:
+                        if submit_err is not None:
+                            status, record, error = "error", None, submit_err
+                        else:
+                            try:
+                                status, record, error = fut.result()
+                            except Exception as exc:
+                                if isinstance(exc, BrokenProcessPool):
+                                    pool_broken = True
+                                status, record, error = "error", None, f"{type(exc).__name__}: {exc}"
                         _commit_attempt(db, ordinal, status, record, error)
                         completed += 1
                         if progress:
                             progress({"ordinal": ordinal, "status": status, "error": error,
                                       "attempted_this_batch": completed})
+                    if pool_broken and idx < len(pending) and completed < limit:
+                        pool.shutdown(wait=False, cancel_futures=True)
+                        pool = ProcessPoolExecutor(max_workers=effective_workers)
+            finally:
+                pool.shutdown(wait=True)
 
         return [json.loads(row[0]) for row in db.execute(
             "SELECT record FROM results ORDER BY ordinal")]
