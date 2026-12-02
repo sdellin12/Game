@@ -2,10 +2,10 @@
 Updated: 2026-12-02
 
 ## Current checkpoint
-- Main baseline: `7929c0d`; PRs #24, #26 and #27 are merged.
+- Main checkpoint: `dd9d0e4`; PRs #24, #26, #27, #30 and #31 are merged.
 - Combat Lab: deterministic combat batches, positive `--workers`, resumable real-engine full-match batches, report verification, replay inspector, and Desktop Combat/Full-match tabs.
-- Full-match CLI: `run_lab.py matches`; on this baseline `--workers` applies to combat `batch`. Match worker selection is under review in PR #30.
-- Verification on `7929c0d`: **511 tests passed**; docs audit **0 errors** (75 documents, 105 Python sources).
+- Full-match CLI: `run_lab.py matches`; `--workers` is available on both `batch` and `matches`, and in both Desktop tabs.
+- Verification on `7929c0d`: **511 tests passed**; docs audit **0 errors** (75 documents, 105 Python sources). PR #30 targeted suite: **23 passed**; PR #31 docs suite: **2 passed**; updated-main full suite not rerun.
 - Match UI guide/focus flow: see `MATCH_UI_FLOW.md`.
 - Card Studio: versioned tooling, fail-closed profiles, candidate backups, provenance and framing controls; live visual pilot remains unverified (`CARD_STUDIO_REVIEW.md`).
 - Card templates: standard and full-art v1 complete; sources/fixtures are in `design/cards/`.
@@ -14,8 +14,7 @@ Updated: 2026-12-02
 - Full-match tools exist; representative production balance coverage remains to be established.
 
 ## Next implementation
-- Finish cross-agent review/merge of PR #30, then refresh the lab quickstart if its match-worker controls merge.
-- Run a small reproducible full-match batch and verify its exported report before scaling balance experiments.
+- Run a small reproducible full-match batch through Desktop Lab and verify its exported report before scaling balance experiments.
 - For card art, validate one controlled live ComfyUI generation and framing review before any missing-art batch.
 - Budgeted policy fixes both known losses; fresh case wins 6/18 vs baseline 4/18 with one regression; live bots stay baseline.
 - Household playtesting is deferred until the app takes shape; see `FAMILY_PLAYTEST.md`.
