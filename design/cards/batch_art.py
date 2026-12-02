@@ -184,9 +184,6 @@ def save_art_with_provenance(
         previous_backup = f"history/{backup_name}"
 
     tmp_path = target_dir / f".{card_id}.{uuid.uuid4().hex}.tmp"
-    tmp_path.write_bytes(image_bytes)
-    tmp_path.replace(dest)
-
     output_sha256 = hashlib.sha256(image_bytes).hexdigest()
     record = {
         "schema_version": PROVENANCE_SCHEMA_VERSION,
@@ -206,10 +203,18 @@ def save_art_with_provenance(
         "previous_backup": previous_backup,
     }
     prov_dir = target_dir / "provenance"
-    prov_dir.mkdir(parents=True, exist_ok=True)
     prov_path = prov_dir / f"{card_id}.jsonl"
-    with prov_path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, sort_keys=True, ensure_ascii=True) + "\n")
+    try:
+        tmp_path.write_bytes(image_bytes)
+        prov_dir.mkdir(parents=True, exist_ok=True)
+        with prov_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, sort_keys=True, ensure_ascii=True) + "\n")
+            fh.flush()
+        tmp_path.replace(dest)
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
     return record
 
 
@@ -256,23 +261,23 @@ def main() -> int:
 
     print(f"Queued {len(queue)} card(s):")
     for idx, card, style_id, preset in queue:
-        positive, negative = build_prompt(card, preset, shared_negative)
         seed = args.seed + idx
+        plan = describe_generation(card, presets_doc, seed=seed, style_override=args.style)
         if args.dry_run:
-            print(f"  [{card['id']}] style={style_id} ckpt={preset['checkpoint']} seed={seed}")
-            print(f"    + {positive}")
-            print(f"    - {negative}")
-            print(f"    {width}x{height}; steps={preset['steps']}; cfg={preset['cfg']}; sampler={preset['sampler_name']}; scheduler={preset['scheduler']}")
+            print(f"  [{card['id']}] style={plan['style']} ckpt={plan['checkpoint']} seed={seed}")
+            print(f"    + {plan['positive']}")
+            print(f"    - {plan['negative']}")
+            print(f"    {width}x{height}; steps={plan['sampling']['steps']}; cfg={plan['sampling']['cfg']}; sampler={plan['sampling']['sampler_name']}; scheduler={plan['sampling']['scheduler']}")
             continue
 
         workflow = build_api_workflow(
-            checkpoint=preset["checkpoint"],
-            positive=positive,
-            negative=negative,
-            width=width,
-            height=height,
+            checkpoint=plan["checkpoint"],
+            positive=plan["positive"],
+            negative=plan["negative"],
+            width=plan["dimensions"]["width"],
+            height=plan["dimensions"]["height"],
             seed=seed,
-            preset=preset,
+            preset=plan["sampling"],
             prefix=f"crucible_{card['id']}",
         )
         res = api_json(f"{server}/prompt", {"prompt": workflow, "client_id": client_id})
@@ -280,7 +285,6 @@ def main() -> int:
         print(f"Generating [{card['id']}] ({preset['label']}) -> job {prompt_id}...")
         image_meta = wait_for_image(server, prompt_id)
         image_bytes = fetch_image_bytes(server, image_meta)
-        plan = describe_generation(card, presets_doc, seed=seed, style_override=args.style)
         prov = save_art_with_provenance(card["id"], image_bytes, plan, art_dir=art_dir, source_tool="batch_art")
         card["art_image"] = prov["output_file"]
         card["art_style"] = style_id

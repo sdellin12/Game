@@ -107,6 +107,50 @@ class CardStudioPipelineTests(unittest.TestCase):
 
     def test_studio_zoom_ceiling_matches_renderer(self):
         self.assertIn('id="fZoom" type="range" min="1.0" max="2.5"', card_studio.HTML_PAGE)
+        self.assertIn('const MAX_ZOOM = 2.5;', card_studio.HTML_PAGE)
+        self.assertIn('Math.min(MAX_ZOOM,', card_studio.HTML_PAGE)
+        self.assertIn('function ensureSelectOption(', card_studio.HTML_PAGE)
+        self.assertIn('if (existing.abilities && abilityText === loadedAbilityText)', card_studio.HTML_PAGE)
+
+    def test_provenance_write_failure_preserves_prior_png(self):
+        card = {"id": "pebble", "type": "Creature", "color": "Generic", "art": "A smiling round stone companion."}
+        plan = batch_art.describe_generation(card, self.presets, seed=555)
+        with tempfile.TemporaryDirectory() as tmp:
+            art_dir = Path(tmp) / "art"
+            art_dir.mkdir(parents=True)
+            original = b"\x89PNG\r\n\x1a\noriginal-good-image"
+            (art_dir / "pebble.png").write_bytes(original)
+            # Block provenance directory by placing a regular file at art/provenance
+            (art_dir / "provenance").write_text("blocker", encoding="utf-8")
+            with self.assertRaises(OSError):
+                batch_art.save_art_with_provenance("pebble", b"\x89PNG\r\n\x1a\nnew-image", plan, art_dir=art_dir)
+            # Prior active PNG must remain untouched
+            self.assertEqual((art_dir / "pebble.png").read_bytes(), original)
+
+    def test_render_applies_saved_framing_and_flip(self):
+        renderer = _load_module("card_render_framing", CARDS_DIR / "render.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            art_dir = tmp_root / "art"
+            art_dir.mkdir()
+            (art_dir / "framed.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+            orig_root = renderer.ROOT
+            try:
+                renderer.ROOT = tmp_root
+                card = dict(
+                    self.fixtures[0],
+                    art_image="art/framed.png",
+                    art_focus_x=0.25,
+                    art_focus_y=0.5,
+                    art_zoom=2.0,
+                    art_flip_x=True,
+                )
+                svg = renderer.render(card, "standard")
+                self.assertIn('width="1500.00" height="2100.00"', svg)
+                self.assertIn('x="-187.50" y="-525.00"', svg)
+                self.assertIn('scale(-1 1)', svg)
+            finally:
+                renderer.ROOT = orig_root
 
 
 if __name__ == "__main__":

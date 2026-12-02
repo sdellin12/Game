@@ -215,8 +215,21 @@ HTML_PAGE = r"""<!doctype html>
   </main>
 
   <script>
+    const MAX_ZOOM = 2.5;
     let DATA = { cards: [], styles: {} };
     let flipX = false;
+    let loadedAbilityText = '';
+
+    function ensureSelectOption(sel, value) {
+      if (!value) return;
+      const exists = Array.from(sel.options).some(opt => opt.value === value);
+      if (!exists) {
+        const opt = document.createElement('option');
+        opt.value = value;
+        opt.textContent = `${value} (unresolved)`;
+        sel.appendChild(opt);
+      }
+    }
 
     function setStatus(msg) {
       document.getElementById('statusBox').textContent = msg;
@@ -286,10 +299,17 @@ HTML_PAGE = r"""<!doctype html>
       document.getElementById('fAtk').value = card.attack !== undefined ? card.attack : '';
       document.getElementById('fHp').value = card.health !== undefined ? card.health : '';
       const ab = (card.abilities && card.abilities[0]) ? card.abilities[0].text : '';
+      loadedAbilityText = ab;
       document.getElementById('fAbility').value = ab;
       document.getElementById('fFlavor').value = card.flavor || '';
-      document.getElementById('fStyle').value = card.art_style || DATA.default_style || 'saturday_cartoon';
-      document.getElementById('fCheckpoint').value = card.art_checkpoint || '';
+      const stSel = document.getElementById('fStyle');
+      const styleVal = card.art_style || DATA.default_style || 'saturday_cartoon';
+      ensureSelectOption(stSel, styleVal);
+      stSel.value = styleVal;
+      const ckSel = document.getElementById('fCheckpoint');
+      const ckVal = card.art_checkpoint || '';
+      ensureSelectOption(ckSel, ckVal);
+      ckSel.value = ckVal;
       document.getElementById('fArt').value = card.art || '';
       document.getElementById('fFocusX').value = Math.round((card.art_focus_x !== undefined ? card.art_focus_x : 0.5) * 100);
       document.getElementById('fFocusY').value = Math.round((card.art_focus_y !== undefined ? card.art_focus_y : 0.0) * 100);
@@ -307,6 +327,18 @@ HTML_PAGE = r"""<!doctype html>
       const traits = document.getElementById('fTraits').value.split(',').map(s => s.trim()).filter(Boolean).slice(0, 2);
       const abilityText = document.getElementById('fAbility').value.trim();
       const existing = DATA.cards.find(c => c.id === id) || {};
+      let abilities;
+      if (existing.abilities && abilityText === loadedAbilityText) {
+        abilities = existing.abilities;
+      } else if (abilityText) {
+        if (existing.abilities && existing.abilities.length > 0) {
+          abilities = [{ ...existing.abilities[0], text: abilityText }, ...existing.abilities.slice(1)];
+        } else {
+          abilities = [{ text: abilityText }];
+        }
+      } else {
+        abilities = [];
+      }
 
       const card = {
         ...existing,
@@ -317,7 +349,7 @@ HTML_PAGE = r"""<!doctype html>
         access_label: document.getElementById('fAccessLabel').value,
         access: document.getElementById('fAccess').value.trim() || '0',
         traits,
-        abilities: abilityText ? [{ text: abilityText }] : (existing.abilities && !abilityText ? [] : (existing.abilities || [])),
+        abilities,
         art_style: document.getElementById('fStyle').value,
         ...(document.getElementById('fCheckpoint').value ? { art_checkpoint: document.getElementById('fCheckpoint').value } : {}),
         art: document.getElementById('fArt').value.trim() || name,
@@ -351,6 +383,7 @@ HTML_PAGE = r"""<!doctype html>
         const prev = ckSel.value;
         ckSel.innerHTML = '<option value="">Preset Default</option>' +
           (data.checkpoints || []).map(c => `<option value="${c}">${c}</option>`).join('');
+        ensureSelectOption(ckSel, prev);
         ckSel.value = prev;
       } catch (_) {}
     }
@@ -407,7 +440,7 @@ HTML_PAGE = r"""<!doctype html>
       el.addEventListener('wheel', e => {
         e.preventDefault();
         const zEl = document.getElementById('fZoom');
-        const next = Math.max(1.0, Math.min(2.2, Number(zEl.value) + (e.deltaY < 0 ? 0.05 : -0.05)));
+        const next = Math.max(1.0, Math.min(MAX_ZOOM, Number(zEl.value) + (e.deltaY < 0 ? 0.05 : -0.05)));
         zEl.value = next.toFixed(2);
         applyLiveArtTransform();
       }, { passive: false });
@@ -565,30 +598,28 @@ def upsert_card(card: dict) -> None:
 
 def generate_card_art(card: dict, server: str, seed: int | None) -> int:
     presets_doc = json.loads((ROOT / "style_presets.json").read_text(encoding="utf-8"))
-    style_id, preset = batch_art.resolve_profile(card, presets_doc)
-    positive, negative = batch_art.build_prompt(card, preset, presets_doc["shared_negative"])
     use_seed = seed if seed is not None else (uuid.uuid4().int % 2_000_000_000)
+    plan = batch_art.describe_generation(card, presets_doc, seed=use_seed)
 
     workflow = batch_art.build_api_workflow(
-        checkpoint=preset["checkpoint"],
-        positive=positive,
-        negative=negative,
-        width=presets_doc["dimensions"]["width"],
-        height=presets_doc["dimensions"]["height"],
+        checkpoint=plan["checkpoint"],
+        positive=plan["positive"],
+        negative=plan["negative"],
+        width=plan["dimensions"]["width"],
+        height=plan["dimensions"]["height"],
         seed=use_seed,
-        preset=preset,
+        preset=plan["sampling"],
         prefix=f"crucible_{card['id']}",
     )
     server = server.rstrip("/")
     res = batch_art.api_json(f"{server}/prompt", {"prompt": workflow, "client_id": str(uuid.uuid4())})
     image_meta = batch_art.wait_for_image(server, res["prompt_id"])
     image_bytes = batch_art.fetch_image_bytes(server, image_meta)
-    plan = batch_art.describe_generation(card, presets_doc, seed=use_seed)
     prov = batch_art.save_art_with_provenance(
         card["id"], image_bytes, plan, art_dir=ROOT / "art", source_tool="card_studio",
     )
     card["art_image"] = prov["output_file"]
-    card["art_style"] = style_id
+    card["art_style"] = plan["style"]
     upsert_card(card)
     return use_seed
 
