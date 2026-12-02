@@ -13,7 +13,8 @@ from importlib.resources import files
 from pathlib import Path
 
 from crucible_core import (
-    Attack, CombatError, CombatState, Creature, Player, Shield, resolve_combat,
+    Attack, CombatError, CombatState, Creature, MatchError, Player, Shield,
+    resolve_combat,
 )
 
 SCHEMA = 1
@@ -256,15 +257,73 @@ def main(argv: list[str] | None = None) -> int:
     run = sub.add_parser("run", help="resolve a structured combat scenario")
     run.add_argument("scenario", type=Path)
     run.add_argument("--output", type=Path, required=True)
-    replay = sub.add_parser("verify", help="replay every exported encounter and check hashes")
+    matches = sub.add_parser("matches", help="run or resume seat-rotated full-match batches")
+    matches.add_argument("--deck-a", default="aggro-curve")
+    matches.add_argument("--deck-b", default="defense-curve")
+    matches.add_argument("--policy-a", default="greedy-tempo")
+    matches.add_argument("--policy-b", default="defensive-value")
+    matches.add_argument("--seeds", type=int, default=5, help="number of seed pairs (2*seeds matches)")
+    matches.add_argument("--turn-limit", type=int, default=60)
+    matches.add_argument("--checkpoint", type=Path, required=True)
+    matches.add_argument("--control-file", type=Path, help="optional UTF-8 file containing pause or cancel")
+    matches.add_argument("--limit", type=int, default=100)
+    matches.add_argument("--output", type=Path, required=True)
+    replay = sub.add_parser("verify", help="replay every exported encounter or match and check hashes")
     replay.add_argument("directory", type=Path)
     args = parser.parse_args(argv)
     try:
         if args.command == "verify":
-            print(f"Verified {verify(args.directory)} deterministic combat records.")
+            manifest = json.loads((args.directory / "manifest.json").read_text(encoding="utf-8"))
+            if manifest.get("kind") == "matches":
+                from .match_batch import verify_match_export
+                print(f"Verified {verify_match_export(args.directory)} deterministic match records.")
+            else:
+                print(f"Verified {verify(args.directory)} deterministic combat records.")
         else:
             if args.output.exists():
                 raise CombatError("output already exists; choose a new directory")
+            if args.command == "matches":
+                from .match_batch import (
+                    build_match_jobs, export_match_report,
+                    match_checkpoint_status, run_match_batch,
+                )
+                if args.seeds < 1:
+                    raise MatchError("seeds must be a positive integer")
+                jobs = build_match_jobs(
+                    args.deck_a, args.deck_b, args.policy_a, args.policy_b,
+                    list(range(args.seeds)), turn_limit=args.turn_limit,
+                )
+                stop_status = None
+                def show_match_progress(event):
+                    nonlocal stop_status
+                    if event["status"] in ("paused", "cancelled"):
+                        stop_status = event["status"]
+                        print(f"Match batch {stop_status}; completed jobs are saved.")
+                    elif event["status"] == "error":
+                        print(f"Match job {event['ordinal']} failed: {event['error']}", file=sys.stderr)
+                    elif event["attempted_this_batch"] % 10 == 0:
+                        print(f"Attempted {event['attempted_this_batch']} matches this batch.")
+                def match_control():
+                    if args.control_file is None or not args.control_file.exists():
+                        return None
+                    value = args.control_file.read_text(encoding="utf-8-sig").strip().lower()
+                    if value not in ("", "pause", "cancel"):
+                        raise MatchError("control file must be empty or contain pause or cancel")
+                    return value or None
+                records = run_match_batch(
+                    args.checkpoint, jobs, limit=args.limit,
+                    progress=show_match_progress, control=match_control,
+                )
+                progress = match_checkpoint_status(args.checkpoint)
+                progress.update(
+                    requested_matches=len(jobs),
+                    pending_matches=len(jobs) - len(records),
+                    run_status=stop_status or ("completed" if len(records) == len(jobs) else "batch_limit"),
+                )
+                exp_name = f"matches {args.deck_a}({args.policy_a}) vs {args.deck_b}({args.policy_b})"
+                export_match_report(records, args.output, exp_name, progress=progress)
+                print(f"Checkpoint contains {len(records)}/{len(jobs)} matches; report: {args.output}")
+                return 2 if progress["failed_jobs_pending_retry"] else (130 if stop_status == "cancelled" else 0)
             if args.command == "batch":
                 from .batch import run_batch, checkpoint_status
                 if args.experiment == "groups":
@@ -310,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:
             export(records, args.output, args.command)
             print(f"Exported {len(records)} combat-only records to {args.output}")
         return 0
-    except (CombatError, OSError, sqlite3.Error, json.JSONDecodeError, KeyError, TypeError) as exc:
+    except (CombatError, MatchError, ValueError, OSError, sqlite3.Error, json.JSONDecodeError, KeyError, TypeError) as exc:
         print(f"Experiment rejected: {exc}", file=sys.stderr)
         return 2
 
