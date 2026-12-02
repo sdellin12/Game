@@ -11,3 +11,6 @@ lab-runs/
 
 # Private local play snapshots and retained backups
 *.crucible.json*
+
+# Local generated card artwork, candidate history, and provenance logs
+design/cards/art/

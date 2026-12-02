@@ -60,7 +60,19 @@ def art(card, accent):
    raise ValueError('art_image must be a PNG/JPEG/WebP inside design/cards/art')
   mime={'.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp'}[path.suffix.lower()]
   uri='data:'+mime+';base64,'+base64.b64encode(path.read_bytes()).decode()
-  return f'<image id="artwork-image" href="{uri}" width="750" height="1050" preserveAspectRatio="xMidYMid slice"/>'
+  fx=max(0.0,min(1.0,float(card.get('art_focus_x',0.5))))
+  fy=max(0.0,min(1.0,float(card.get('art_focus_y',0.0))))
+  zm=max(1.0,min(2.5,float(card.get('art_zoom',1.0))))
+  flip=bool(card.get('art_flip_x',False))
+  img_w=750.0*zm
+  img_h=1050.0*zm
+  x=-(img_w-750.0)*fx
+  y=-(img_h-1050.0)*fy
+  extra=''
+  if flip:
+   cx=x+img_w/2.0
+   extra=f' transform="translate({cx*2:.2f} 0) scale(-1 1)"'
+  return f'<image id="artwork-image" href="{uri}" x="{x:.2f}" y="{y:.2f}" width="{img_w:.2f}" height="{img_h:.2f}" preserveAspectRatio="xMidYMid slice"{extra}/>'
  return (rect(0,0,750,1050,'#8ebbb8')+
   '<circle cx="540" cy="290" r="210" fill="#f4d98f" opacity=".25"/>'
   '<path d="M0 590 Q180 410 400 570 T750 490 V1050 H0Z" fill="#355d62"/>'
