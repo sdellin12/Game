@@ -22,8 +22,9 @@ class DesktopTests(unittest.TestCase):
             root = Path(directory)
             command = match_batch_command(
                 root / 'matches.sqlite', root / 'report', root / 'control.txt',
-                players=2, deck='package', policy='baseline', seeds=1, limit=2, command_limit=4000,
+                players=2, deck='package', policy='baseline', seeds=1, limit=2, command_limit=4000, workers=2,
             )
+            self.assertIn('--workers', command)
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(verify_match_export(root / 'report'), 2)
@@ -43,6 +44,10 @@ class DesktopTests(unittest.TestCase):
             dict(players=2, deck='package', policy='baseline', seeds=0, limit=1),
             dict(players=2, deck='package', policy='baseline', seeds=1, limit=0),
             dict(players=2, deck='package', policy='baseline', seeds=1, limit=1, command_limit=0),
+            dict(players=2, deck='package', policy='baseline', seeds=1, limit=1, workers=0),
+            dict(players=2, deck='package', policy='baseline', seeds=1, limit=1, workers=-1),
+            dict(players=2, deck='package', policy='baseline', seeds=1, limit=1, workers=True),
+            dict(players=2, deck='package', policy='baseline', seeds=1, limit=1, workers='abc'),
         ]:
             with self.assertRaises(ValueError):
                 match_batch_command('a', 'b', 'c', **kwargs)

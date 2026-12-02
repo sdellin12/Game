@@ -57,7 +57,7 @@ def batch_command(checkpoint, output, control, experiment, budget, limit, condit
     ]
 
 
-def match_batch_command(checkpoint, output, control, players, deck, policy, seeds, limit, command_limit=4000):
+def match_batch_command(checkpoint, output, control, players, deck, policy, seeds, limit, command_limit=4000, workers=1):
     if isinstance(players, bool):
         raise ValueError('Players must be 2, 3, or 4')
     try:
@@ -73,11 +73,12 @@ def match_batch_command(checkpoint, output, control, players, deck, policy, seed
     seeds_int = _parse_positive_int(seeds, 'Seeds')
     limit_int = _parse_positive_int(limit, 'Batch size')
     command_limit_int = _parse_positive_int(command_limit, 'Command limit')
+    workers_int = _parse_positive_int(workers, 'Workers')
     return _worker_prefix() + [
         'matches',
         '--players', str(players_int), '--deck', deck, '--policy', policy,
         '--seeds', str(seeds_int), '--command-limit', str(command_limit_int),
-        '--limit', str(limit_int),
+        '--limit', str(limit_int), '--workers', str(workers_int),
         '--checkpoint', str(checkpoint), '--output', str(output),
         '--control-file', str(control),
     ]
@@ -104,6 +105,7 @@ class LabWindow:
         self.match_seeds = tk.StringVar(value='2')
         self.match_limit = tk.StringVar(value='10')
         self.match_command_limit = tk.StringVar(value='4000')
+        self.match_workers = tk.StringVar(value='1')
         self.checkpoint = tk.StringVar()
         self.status = tk.StringVar(value='Choose a checkpoint, then Run / Resume.')
         panel = ttk.Frame(root, padding=16)
@@ -139,6 +141,7 @@ class LabWindow:
             ('Seeds (rotations)', self.match_seeds, None),
             ('New attempts per batch', self.match_limit, None),
             ('Command limit', self.match_command_limit, None),
+            ('Workers', self.match_workers, None),
         ]):
             ttk.Label(self.match_tab, text=label).grid(row=row, column=0, sticky='w', pady=3)
             field = ttk.Combobox(self.match_tab, textvariable=variable, values=values, state='readonly') if values else ttk.Entry(self.match_tab, textvariable=variable)
@@ -205,7 +208,8 @@ class LabWindow:
                 command = match_batch_command(
                     checkpoint, output, control,
                     self.match_players.get(), self.match_deck.get(), self.match_policy.get(),
-                    self.match_seeds.get(), self.match_limit.get(), self.match_command_limit.get(),
+                    self.match_seeds.get(), self.match_limit.get(),
+                    self.match_command_limit.get(), self.match_workers.get(),
                 )
             else:
                 command = batch_command(
