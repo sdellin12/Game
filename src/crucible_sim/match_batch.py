@@ -1,11 +1,14 @@
 """Resumable SQLite full-match batch runner and reports on the real crucible_core engine."""
 
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import closing
 import csv
 from datetime import datetime, timezone
 import hashlib
 import html
 import json
+import os
 import platform
 import sqlite3
 from pathlib import Path
@@ -18,6 +21,37 @@ from crucible_play.persistence import runtime_fingerprint
 from .cli import canonical, digest
 
 MATCH_BATCH_SCHEMA = 1
+_MAX_WINDOWS_WORKERS = 61
+
+
+def _platform_max_workers() -> int:
+    if os.name == "nt":
+        return _MAX_WINDOWS_WORKERS
+    return max(1, (os.cpu_count() or 1) * 4)
+
+
+def _execute_match_job(job: dict, fp: str) -> tuple[str, str | None, str | None]:
+    """Top-level picklable worker for Windows spawn ProcessPoolExecutor."""
+    try:
+        return "completed", canonical(run_match_job(job, fp=fp)), None
+    except Exception as exc:
+        return "error", None, f"{type(exc).__name__}: {exc}"
+
+
+def _commit_match_attempt(
+    db: sqlite3.Connection,
+    ordinal: int,
+    status: str,
+    record: str | None,
+    error: str | None,
+) -> None:
+    if status == "completed" and record is not None:
+        db.execute("INSERT INTO results VALUES (?, ?)", (ordinal, record))
+    db.execute(
+        "INSERT INTO attempts (ordinal, status, error, recorded_at) VALUES (?, ?, ?, ?)",
+        (ordinal, status, error, datetime.now(timezone.utc).isoformat()),
+    )
+    db.commit()
 
 
 def _module_bytes(module) -> bytes:
@@ -140,10 +174,13 @@ def run_match_batch(
     *,
     progress=None,
     control=None,
+    workers: int = 1,
 ) -> list[dict]:
     """Run or resume a bounded full-match batch with atomic SQLite Checkpoints."""
     if type(limit) is not int or limit < 1:
         raise CombatError("limit must be a positive integer")
+    if type(workers) is not int or workers < 1:
+        raise CombatError("workers must be a positive integer")
     if len({digest(j) for j in jobs}) != len(jobs):
         raise CombatError("duplicate match jobs are not allowed")
     fp = match_runtime_fingerprint()
@@ -176,44 +213,87 @@ def run_match_batch(
         )
         db.commit()
 
+        pending = [(ordinal, job) for ordinal, job in enumerate(jobs) if ordinal not in saved]
         completed = 0
-        for ordinal, job in enumerate(jobs):
-            if ordinal in saved:
-                continue
-            request = control() if control else None
-            if request not in (None, "pause", "cancel"):
-                raise CombatError("control must return None, pause or cancel")
-            if request:
+        effective_workers = min(workers, len(pending), limit, _platform_max_workers()) if pending else 1
+
+        if effective_workers <= 1:
+            for ordinal, job in pending:
+                request = control() if control else None
+                if request not in (None, "pause", "cancel"):
+                    raise CombatError("control must return None, pause or cancel")
+                if request:
+                    if progress:
+                        progress({
+                            "status": "paused" if request == "pause" else "cancelled",
+                            "attempted_this_batch": completed,
+                        })
+                    break
+                status, record, error = _execute_match_job(job, fp)
+                _commit_match_attempt(db, ordinal, status, record, error)
+                completed += 1
                 if progress:
                     progress({
-                        "status": "paused" if request == "pause" else "cancelled",
+                        "ordinal": ordinal,
+                        "status": status,
+                        "error": error,
                         "attempted_this_batch": completed,
                     })
-                break
-            error = None
+                if completed >= limit:
+                    break
+        else:
+            idx = 0
+            pool = ProcessPoolExecutor(max_workers=effective_workers)
             try:
-                record = canonical(run_match_job(job, fp=fp))
-                status = "completed"
-            except Exception as exc:
-                status = "error"
-                error = f"{type(exc).__name__}: {exc}"
-            if status == "completed":
-                db.execute("INSERT INTO results VALUES (?, ?)", (ordinal, record))
-            db.execute(
-                "INSERT INTO attempts (ordinal, status, error, recorded_at) VALUES (?, ?, ?, ?)",
-                (ordinal, status, error, datetime.now(timezone.utc).isoformat()),
-            )
-            db.commit()
-            completed += 1
-            if progress:
-                progress({
-                    "ordinal": ordinal,
-                    "status": status,
-                    "error": error,
-                    "attempted_this_batch": completed,
-                })
-            if completed >= limit:
-                break
+                while idx < len(pending) and completed < limit:
+                    request = control() if control else None
+                    if request not in (None, "pause", "cancel"):
+                        raise CombatError("control must return None, pause or cancel")
+                    if request:
+                        if progress:
+                            progress({
+                                "status": "paused" if request == "pause" else "cancelled",
+                                "attempted_this_batch": completed,
+                            })
+                        break
+                    chunk_size = min(effective_workers, limit - completed, len(pending) - idx)
+                    chunk = pending[idx : idx + chunk_size]
+                    idx += chunk_size
+                    futures = []
+                    pool_broken = False
+                    for ordinal, job in chunk:
+                        if pool_broken:
+                            futures.append((ordinal, None, "BrokenProcessPool: worker pool terminated"))
+                            continue
+                        try:
+                            futures.append((ordinal, pool.submit(_execute_match_job, job, fp), None))
+                        except Exception as exc:
+                            pool_broken = True
+                            futures.append((ordinal, None, f"{type(exc).__name__}: {exc}"))
+                    for ordinal, fut, submit_err in futures:
+                        if submit_err is not None:
+                            status, record, error = "error", None, submit_err
+                        else:
+                            try:
+                                status, record, error = fut.result()
+                            except Exception as exc:
+                                if isinstance(exc, BrokenProcessPool):
+                                    pool_broken = True
+                                status, record, error = "error", None, f"{type(exc).__name__}: {exc}"
+                        _commit_match_attempt(db, ordinal, status, record, error)
+                        completed += 1
+                        if progress:
+                            progress({
+                                "ordinal": ordinal,
+                                "status": status,
+                                "error": error,
+                                "attempted_this_batch": completed,
+                            })
+                    if pool_broken and idx < len(pending) and completed < limit:
+                        pool.shutdown(wait=False, cancel_futures=True)
+                        pool = ProcessPoolExecutor(max_workers=effective_workers)
+            finally:
+                pool.shutdown(wait=True)
 
         return [
             json.loads(r[0])
