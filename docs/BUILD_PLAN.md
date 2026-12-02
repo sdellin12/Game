@@ -19,10 +19,10 @@ AI_HANDOFF.md maps the implemented source; REQUIREMENTS.md owns product intent.
 | Catalog, creator, progression and complete delivery | Future | Household persistence, artwork queue and all product acceptance checks |
 
 The local Python harness remains an engineering tool. Its default flow now includes
-guided setup/opening, a scrollable card table, fixed navigation, attack/block
-selection, exact-payment review, required-choice/order guidance and keyboard aids
-(MATCH_UI_FLOW.md). Next add a coherent guided walkthrough and inspect whole-flow
-focus/small-window behavior before revisiting family-test readiness. The existing
+guided setup/opening, a contextual Match guide, a scrollable card table, fixed
+navigation, attack/block selection, exact-payment review, required-choice/order
+guidance and keyboard aids (MATCH_UI_FLOW.md). Continue visual/focus review for
+opening, combat and required-choice views before revisiting family-test readiness. The existing
 portable CrucibleLab executable is combat-only. Source-only package files and old builds
 are not an installer for the whole household product.
 

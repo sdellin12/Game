@@ -71,17 +71,20 @@ def render_match(app, view):
     if view['result']:
         ttk.Label(app.body,text='Draw' if view['result']['kind']=='draw' else f"{view['result']['winner']} wins",style='Heading.TLabel').pack(anchor='w')
     navigation=ttk.Frame(app.body);navigation.pack(fill='x',pady=4)
+    ttk.Label(app.body,text='Keyboard: Alt+1–5 sections • Alt+H hide hand • Tab moves focus • Space selects',wraplength=880).pack(anchor='w')
     table=app.scrollable(app.body)
     anchors={'battlefield':table}
-    def jump(key):
+    def jump(key, focus=False):
         if key not in anchors or not table.winfo_exists():return
         table.update_idletasks()
         table.scroll_canvas.yview_moveto(anchors[key].winfo_y()/max(1,table.winfo_height()) if anchors[key]!=table else 0)
         app._match_focus=(actor,key)
+        if focus:
+            from .walkthrough import focus_first
+            focus_first(anchors[key])
     for label,key,enabled in (('Go to battlefield','battlefield',True),('Go to hand','hand',bool(own)),('Go to choice','choice',bool(own and own['choice'])),('Go to effects','effects',True),('Go to history','history',True)):
-        button=ttk.Button(navigation,text=label,state='normal' if enabled else 'disabled',command=lambda k=key:jump(k))
+        button=ttk.Button(navigation,text=label,state='normal' if enabled else 'disabled',command=lambda k=key:jump(k,True))
         button.pack(side='left',padx=(0,6));app._match_navigation[key]=button
-    ttk.Label(app.body,text='Keyboard: Alt+1–5 sections • Alt+H hide hand • Tab moves focus • Space selects',wraplength=880).pack(anchor='w')
     if own and own['choice']:
         anchors['choice']=section(table,'Your required choice')
         anchors['choice'].configure(style='Choice.TLabelframe')
@@ -89,6 +92,8 @@ def render_match(app, view):
     combat=view.get('combat')
     if combat:
         panel=section(table,'Combat • '+combat['stage'].replace('_',' '))
+        anchors['combat']=panel
+        app._match_navigation['combat']=lambda:jump('combat',True)
         blockers=dict(combat.get('blockers',()))
         for attacker,target,challenge in combat['attacks']:
             text=app.public_name(view,attacker)+' → '+(app.public_name(view,challenge) if challenge else target)
