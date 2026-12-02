@@ -1,68 +1,34 @@
 # Card Studio continuity and visual review
-Verified 2026-11-30 against local source/data; owner handoff dated2026-11-30.
+Updated 2026-12-02 after PR #13 merged. The visual observations below are from the 2026-11-30 source-art review and remain historical art-direction notes.
 
-## What is present
-- Active `design/cards/card_studio.py` includes inline standard/full-art SVG hosts,
-  pan/zoom/flip controls, pointer drag/wheel listeners and single/batch API handlers.
-  This verifies source presence, not a browser session or measured 60 FPS behavior.
-- Active render.py already contains all 11 `SPARK_ICONS`, blank-template generation,
-  image cover-cropping, shared framing fields, full-face art and translucent panels.
-  No old icon patch or replacement renderer should be merged blindly.
-- 14 fixture records; three referenced illustrations currently exist: Pebble Buddy,
-  Aster and Atlas Assembly. Studio is untracked local work, alongside batch helper,
-  presets and images. Current review does not publish those files as approved assets.
-- Seven style presets select the named SDXL-Lightning checkpoint. Existence of the
-  actual model file, server readiness and hardware timings were not independently
-  checked. No ComfyUI job, download, deletion or server restart was performed.
+## Current implementation
+- Card Studio tools, presets, art direction and tests are tracked in `design/cards/`.
+- CLI and Studio use the same fail-closed profile resolver. Unknown styles and a checkpoint that conflicts with the selected preset are rejected rather than silently combined with unverified sampling settings.
+- Prompt generation requires a literal card Art description. A stored art brief is used only while its recorded source description still matches the card.
+- The Studio zoom ceiling is 2.5. Standard and Full-Art previews use the renderer's 750×1050 art coordinate space for focus, zoom and flip, so live framing matches saved card framing.
+- Both generation paths use `save_art_with_provenance`: previous images are copied to `art/history/`, and each candidate gets a structured JSONL record. A failed image replacement rolls back its new provenance entry and leaves the previous active image in place.
+- Studio validates a candidate card through both render styles before persisting it, preserves unedited ability entries, and batch art updates merge into the current fixture data rather than replacing a stale launch-time copy.
+- `design/cards/export_previews.py` exports local PNG review sheets from existing standard/full-art SVG pairs. It skips incomplete pairs, reports when no pair is available, and reports optional `resvg_py`/Pillow dependencies without regenerating checked-in SVGs.
 
-## Visual observations
-The three source PNGs and fresh standard/full-art renders from current render.py
-were inspected. Review PNG pairs are local artifacts in `dist/card-art-review/`;
-the existing design outputs/reference previews were not regenerated or replaced.
-The older preview-*.png files are historical layout references, not the current
-illustration/style target. Use the current art images and source-rendered cards.
+## Historical visual observations (2026-11-30)
+The original source-art review compared Pebble Buddy, Aster and Atlas Assembly with fresh standard/full-art renders. Those visuals were local candidate artifacts, not approved card art or a GPU/ComfyUI performance check.
 
-| Card | Observed | Recommended correction |
+| Card | Observation | Direction if regenerating |
 | --- | --- | --- |
-| Pebble Buddy | Clear bold cartoon face and cheerful silhouette; standard crop loses lower body | Useful default style reference; stage face higher for denser cards |
-| Aster | Gold/navy armor and bright Core motif read clearly; stern face, weapon and large flame backdrop dominate | If continuing this identity, emphasize protective warmth/Core and reduce competing spectacle |
-| Atlas Assembly | Low contrast; several faces/bodies read as a group | Generate one unified protector with explicit body count/component joins; verify checkpoint first |
+| Pebble Buddy | Bold cartoon face and cheerful silhouette; the Standard crop loses some lower body | Keep the face readable and stage essential features higher |
+| Aster | Gold/navy armor and bright Core motif read clearly; stern expression, weapon and large flame compete with the Core | Emphasize protective warmth and the Core; reduce competing spectacle |
+| Atlas Assembly | Low contrast; multiple faces/bodies read as a group | Show one unified protector with one body and clear component joins |
 
-These are art-direction findings, not owner approval/rejection of a character or
-proof of why a model produced an image. Art instructions and crop acceptance are
-in [CARD_ART_AI_INSTRUCTIONS.md](CARD_ART_AI_INSTRUCTIONS.md).
+These are visual observations, not owner approval/rejection of a character or a diagnosis of the image model. The art prompt guidance is in [CARD_ART_AI_INSTRUCTIONS.md](CARD_ART_AI_INSTRUCTIONS.md).
 
-## Concrete gaps before a deck batch
-1. **Checkpoint inconsistency.** Atlas has `art_checkpoint` set to
-   `DreamShaper_8_pruned.safetensors`. Studio honors that override while borrowing
-   the selected preset's six-step/CFG2 SDXL settings. CLI batch ignores the card
-   override and uses the preset checkpoint. This is a plausible contributor to
-   inconsistent results, not a reproduced GPU diagnosis. First clear an unintended
-   override for a controlled Studio retry; next make effective-profile selection
-   consistent across both paths with targeted tests.
-2. **Ratio/framing precision.**768×1088 is not exact5:7; it is about 1.18% narrower
-   relative to height. Cover-cropping prevents squashing but removes a little
-   source content. Studio zoom ends at 2.2; renderer accepts 2.5. Shared geometry is
-   present in both sources, but browser live-vs-saved drag parity is unverified.
-3. **Prompt specificity.**"Two friendly robots joined into one protector" can
-   still produce multiple figures. Describe one body and visible component joins.
-   "Warm guardian" also needs an explicit expression, pose and essential Core prop.
-4. **Reproducibility/overwrite.**Generation returns a seed but does not persist a
-   complete prompt/model/settings manifest. Both generation paths overwrite the
-   accepted filename. Preserve a candidate copy before experiments; add explicit
-   versioned candidates/provenance before treating the pipeline as durable production.
-5. **Stale tools/docs.**export_previews.py still expects `pup`, which is not a
-   current base fixture. Gallery wording hardcodes 15 examples although there are 14.
-   Correct those generators when doing the next Studio integration slice; avoid
-   regenerating all design outputs merely for this documentation review.
+## Addressed review gaps
+- **Effective-profile parity:** Studio and CLI now share the resolver and fail closed on incompatible checkpoint overrides.
+- **Zoom and Standard framing parity:** Studio supports the renderer's 2.5 zoom ceiling and applies the same focus/zoom/flip geometry as rendered output.
+- **Candidate preservation and provenance:** accepted art is backed up before replacement; generation settings and output hash are recorded; unsuccessful replacement does not leave a false provenance record.
+- **Card data safety:** invalid render candidates are rejected before fixture writes, and changing the visible first ability no longer discards later hidden abilities.
+- **Concurrent fixture edits:** the CLI reloads current fixture data and merges only the generated card's art metadata.
 
-## Continuation order
-Use the art brief now. Next implement consistent effective model/profile handling
-and generation provenance in an isolated, testable Studio change, preserving
-fixtures/art with backup/rollback. Then verify live-vs-saved framing and try 2–3
-single-card candidates before a missing-art batch. Model/device behavior should be
-verified locally when that generation work is requested.
-
-The handoff's proposed engine timing/draw/cleanup milestones are stale: those
-covered local mechanics already exist. Current engine status and next app task
-remain in PROJECT_STATE.md. Do not restart that implementation from the handoff.
+## Remaining validation
+- No live GPU/ComfyUI generation run or timed batch has been verified. Before a missing-art batch, run a controlled single-card pilot and inspect its saved Standard and Full-Art framing, seed/settings provenance and recovery behavior.
+- Generated PNG candidates, history and provenance remain local under ignored `design/cards/art/`; they are not approved deck assets.
+- Confirm art selection and approval with the owner before treating generated candidates as final illustrations.
