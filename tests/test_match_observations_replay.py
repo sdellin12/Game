@@ -68,6 +68,60 @@ class MatchObservationAndReplayTests(unittest.TestCase):
         self.assertEqual(observe(s, 0).starting_seat, s.starting_seat)
         self.assertEqual(observe_public(s).starting_seat, s.starting_seat)
 
+    def test_observe_does_not_leak_unrevealed_deck_composition_via_catalog(self):
+        own_deck = singleton_deck("own")
+        secret_deck = singleton_deck("secret")
+        s = create_match((own_deck, secret_deck), seed=12)
+
+        obs0_ids = {cid for cid, _ in observe(s, 0).card_catalog}
+        pub_ids = {cid for cid, _ in observe_public(s).card_catalog}
+        self.assertEqual(pub_ids, set())
+        self.assertTrue(obs0_ids.issubset({c.card_id for c in s.players[0].hand}))
+        self.assertFalse(any(cid.startswith("secret-") for cid in obs0_ids))
+        self.assertFalse(any(cid.startswith("secret-") for cid in pub_ids))
+
+    def test_interrupted_combat_replay_detects_tampered_pending_combat(self):
+        c0 = CardDef("zero", cost=0, attack=2, max_health=3)
+        decks = (
+            DeckSpec("d0", (c0,) * 40, allow_repeats=True),
+            DeckSpec("d1", (c0,) * 40, allow_repeats=True),
+        )
+        state = create_match(decks, seed=7)
+        cmds = []
+
+        def apply(cmd):
+            nonlocal state
+            cmds.append(cmd)
+            state = submit(state, cmd).state
+
+        apply(SubmitRedraw(0, ()))
+        apply(SubmitRedraw(1, ()))
+        starter = state.starting_seat
+        other = 1 - starter
+
+        # Starter summons 2 zero-cost creatures on turn 1, passes; other summons 1 on turn 2, passes.
+        apply(SummonCard(starter, 0))
+        apply(SummonCard(starter, 0))
+        apply(PassPhase(starter))
+        apply(SummonCard(other, 0))
+        apply(PassPhase(other))
+
+        # Turn 3: starter enters COMBAT_ATTACK with 2 eligible creatures and declares only the first.
+        apply(PassPhase(starter))
+        atk_opts = legal_decisions(state, starter).eligible_attackers
+        self.assertEqual(len(atk_opts), 2)
+        apply(DeclareAttacks(starter, (AttackDeclaration(atk_opts[0].attacker_id),)))
+        self.assertEqual(state.phase, "COMBAT_BLOCK")
+
+        replay = build_match_replay(decks, 7, cmds, state)
+        verify_match_replay(replay)
+
+        # Tamper final DeclareAttacks to attack with the other starter creature instead.
+        tampered = copy.deepcopy(replay)
+        tampered["commands"][-1]["declarations"][0]["attacker_id"] = atk_opts[1].attacker_id
+        with self.assertRaises(MatchError):
+            verify_match_replay(tampered)
+
     def test_legal_decisions_across_all_phases(self):
         c1 = CardDef("c1", cost=1, attack=2, max_health=2)
         c3 = CardDef("c3", cost=3, attack=4, max_health=4)

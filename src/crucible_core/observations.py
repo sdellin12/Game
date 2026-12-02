@@ -106,6 +106,19 @@ def _public_player_view(state: MatchState, seat: int) -> PublicPlayerView:
     )
 
 
+def _visible_catalog(state: MatchState, seat: int | None) -> tuple[tuple[str, CardDef], ...]:
+    visible_ids: set[str] = set()
+    for bc in state.battlefield:
+        visible_ids.add(bc.card_id)
+    for p in state.players:
+        for c in p.discard:
+            visible_ids.add(c.card_id)
+    if seat is not None:
+        for c in state.players[seat].hand:
+            visible_ids.add(c.card_id)
+    return tuple((cid, cdef) for cid, cdef in state.card_catalog if cid in visible_ids)
+
+
 def observe(state: MatchState, seat: int) -> PlayerObservation:
     """Return authorized observation for one seat without leaking hidden zones."""
     if not isinstance(state, MatchState):
@@ -118,7 +131,7 @@ def observe(state: MatchState, seat: int) -> PlayerObservation:
         own_hand=state.players[seat].hand,
         players=(_public_player_view(state, 0), _public_player_view(state, 1)),
         battlefield=state.battlefield,
-        card_catalog=state.card_catalog,
+        card_catalog=_visible_catalog(state, seat),
         phase=state.phase,
         starting_seat=state.starting_seat if reveal_order else None,
         active_seat=state.active_seat if reveal_order else None,
@@ -138,7 +151,7 @@ def observe_public(state: MatchState) -> PublicObservation:
     return PublicObservation(
         players=(_public_player_view(state, 0), _public_player_view(state, 1)),
         battlefield=state.battlefield,
-        card_catalog=state.card_catalog,
+        card_catalog=_visible_catalog(state, None),
         phase=state.phase,
         starting_seat=state.starting_seat if reveal_order else None,
         active_seat=state.active_seat if reveal_order else None,

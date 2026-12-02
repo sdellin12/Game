@@ -190,6 +190,16 @@ def state_hash(state: MatchState) -> str:
             "winner_seat": state.outcome.winner_seat,
             "reason": state.outcome.reason,
         },
+        "pending_combat": None if state.pending_combat is None else {
+            "declarations": [
+                {"attacker_id": d.attacker_id, "challenge_target": d.challenge_target}
+                for d in state.pending_combat.declarations
+            ],
+            "blocks": [list(pair) for pair in state.pending_combat.blocks],
+            "challenge_orders": [
+                [tid, list(order)] for tid, order in state.pending_combat.challenge_orders
+            ],
+        },
         "players": [
             {
                 "seat": p.seat,
