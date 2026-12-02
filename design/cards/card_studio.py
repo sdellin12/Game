@@ -250,26 +250,17 @@ HTML_PAGE = r"""<!doctype html>
         if (!svg) return;
         const img = svg.querySelector('#artwork-image');
         if (!img) return;
-        let bx = 0, by = 0, bw = 750, bh = 1050;
-        if (hostId === 'svgStd') {
-          const clipRect = svg.querySelector('#art-window rect');
-          if (clipRect) {
-            bx = parseFloat(clipRect.getAttribute('x'));
-            by = parseFloat(clipRect.getAttribute('y'));
-            bw = parseFloat(clipRect.getAttribute('width'));
-            bh = parseFloat(clipRect.getAttribute('height'));
-          }
-        }
-        const imgW = bw * zm;
-        const imgH = Math.max(bh * zm, imgW * (1050 / 750));
-        const ix = bx + (bw - imgW) * fx;
-        const iy = by + (bh - imgH) * fy;
-        img.setAttribute('x', ix.toFixed(1));
-        img.setAttribute('y', iy.toFixed(1));
-        img.setAttribute('width', imgW.toFixed(1));
-        img.setAttribute('height', imgH.toFixed(1));
+        // Both Standard and Full-Art place #artwork-image in 750x1050 space (Standard applies parent transform).
+        const imgW = 750 * zm;
+        const imgH = 1050 * zm;
+        const ix = -(imgW - 750) * fx;
+        const iy = -(imgH - 1050) * fy;
+        img.setAttribute('x', ix.toFixed(2));
+        img.setAttribute('y', iy.toFixed(2));
+        img.setAttribute('width', imgW.toFixed(2));
+        img.setAttribute('height', imgH.toFixed(2));
         if (flipX) {
-          img.setAttribute('transform', `translate(${(2 * ix + imgW).toFixed(1)} 0) scale(-1 1)`);
+          img.setAttribute('transform', `translate(${(2 * ix + imgW).toFixed(2)} 0) scale(-1 1)`);
         } else {
           img.removeAttribute('transform');
         }
@@ -337,7 +328,7 @@ HTML_PAGE = r"""<!doctype html>
           abilities = [{ text: abilityText }];
         }
       } else {
-        abilities = [];
+        abilities = existing.abilities ? existing.abilities.slice(1) : [];
       }
 
       const card = {
@@ -352,7 +343,7 @@ HTML_PAGE = r"""<!doctype html>
         abilities,
         art_style: document.getElementById('fStyle').value,
         ...(document.getElementById('fCheckpoint').value ? { art_checkpoint: document.getElementById('fCheckpoint').value } : {}),
-        art: document.getElementById('fArt').value.trim() || name,
+        art: document.getElementById('fArt').value.trim(),
         art_focus_x: Number(document.getElementById('fFocusX').value) / 100,
         art_focus_y: Number(document.getElementById('fFocusY').value) / 100,
         art_zoom: Number(document.getElementById('fZoom').value),
@@ -580,11 +571,15 @@ def delete_card(card_id: str) -> None:
     subprocess.run([sys.executable, str(ROOT / "render.py")], check=True)
 
 
-def upsert_card(card: dict) -> None:
+def upsert_card(card: dict, fixtures_path: Path | None = None) -> None:
     if not re.fullmatch(r"[a-z][a-z0-9-]*", card["id"]):
         raise ValueError("Card ID must start with a letter and use lowercase letters, numbers, or hyphens.")
-    fixtures_path = ROOT / "fixtures.json"
-    fixtures = json.loads(fixtures_path.read_text(encoding="utf-8"))
+    import render as card_render
+    # Validate prospective card against the shared renderer before persisting fixtures.json.
+    for style in ("standard", "full-art"):
+        card_render.render(card, style)
+    target_path = (ROOT / "fixtures.json") if fixtures_path is None else Path(fixtures_path)
+    fixtures = json.loads(target_path.read_text(encoding="utf-8"))
     cards = fixtures["cards"]
     for i, existing in enumerate(cards):
         if existing["id"] == card["id"]:
@@ -592,8 +587,11 @@ def upsert_card(card: dict) -> None:
             break
     else:
         cards.append(card)
-    fixtures_path.write_text(json.dumps(fixtures, indent=2) + "\n", encoding="utf-8")
-    subprocess.run([sys.executable, str(ROOT / "render.py")], check=True)
+    tmp = target_path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(fixtures, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(target_path)
+    if fixtures_path is None:
+        subprocess.run([sys.executable, str(ROOT / "render.py")], check=True)
 
 
 def generate_card_art(card: dict, server: str, seed: int | None) -> int:

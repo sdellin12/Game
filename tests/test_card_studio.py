@@ -152,6 +152,43 @@ class CardStudioPipelineTests(unittest.TestCase):
             finally:
                 renderer.ROOT = orig_root
 
+    def test_replace_failure_rolls_back_provenance_log(self):
+        from unittest.mock import patch
+        card = {"id": "pebble", "type": "Creature", "color": "Generic", "art": "A smiling round stone companion."}
+        plan = batch_art.describe_generation(card, self.presets, seed=777)
+        with tempfile.TemporaryDirectory() as tmp:
+            art_dir = Path(tmp) / "art"
+            art_dir.mkdir(parents=True)
+            original = b"\x89PNG\r\n\x1a\noriginal-image"
+            (art_dir / "pebble.png").write_bytes(original)
+            with patch.object(Path, "replace", side_effect=PermissionError("locked")):
+                with self.assertRaises(PermissionError):
+                    batch_art.save_art_with_provenance("pebble", b"\x89PNG\r\n\x1a\nnew", plan, art_dir=art_dir)
+            self.assertEqual((art_dir / "pebble.png").read_bytes(), original)
+            self.assertFalse((art_dir / "provenance" / "pebble.jsonl").exists())
+
+    def test_upsert_validates_before_persisting_and_batch_merges_concurrent_edits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fp = Path(tmp) / "fixtures.json"
+            fp.write_text(json.dumps({"cards": [dict(self.fixtures[0])]}, indent=2), encoding="utf-8")
+            before_text = fp.read_text(encoding="utf-8")
+
+            # Invalid unbroken 29-char name must reject BEFORE modifying fixtures.json
+            bad_card = dict(self.fixtures[0], name="A" * 29)
+            with self.assertRaises(ValueError):
+                card_studio.upsert_card(bad_card, fixtures_path=fp)
+            self.assertEqual(fp.read_text(encoding="utf-8"), before_text)
+
+            # Concurrent edit to card name preserved when batch updates only art_image/art_style
+            edited = json.loads(fp.read_text(encoding="utf-8"))
+            edited["cards"][0]["name"] = "Concurrent Rename"
+            fp.write_text(json.dumps(edited, indent=2), encoding="utf-8")
+            self.assertTrue(batch_art.update_fixture_art(fp, self.fixtures[0]["id"], "art/x.png", "painted_tcg"))
+            after = json.loads(fp.read_text(encoding="utf-8"))["cards"][0]
+            self.assertEqual(after["name"], "Concurrent Rename")
+            self.assertEqual(after["art_image"], "art/x.png")
+            self.assertEqual(after["art_style"], "painted_tcg")
+
 
 if __name__ == "__main__":
     unittest.main()

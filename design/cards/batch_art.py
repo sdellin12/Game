@@ -204,18 +204,46 @@ def save_art_with_provenance(
     }
     prov_dir = target_dir / "provenance"
     prov_path = prov_dir / f"{card_id}.jsonl"
+    prov_existed = prov_path.exists()
+    prov_size_before = prov_path.stat().st_size if prov_existed else 0
+    prov_written = False
     try:
         tmp_path.write_bytes(image_bytes)
         prov_dir.mkdir(parents=True, exist_ok=True)
         with prov_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, sort_keys=True, ensure_ascii=True) + "\n")
             fh.flush()
+        prov_written = True
         tmp_path.replace(dest)
     except Exception:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
+        if prov_written:
+            if prov_existed:
+                with prov_path.open("r+b") as fh:
+                    fh.truncate(prov_size_before)
+            else:
+                prov_path.unlink(missing_ok=True)
         raise
     return record
+
+
+def update_fixture_art(fixtures_path: Path, card_id: str, art_image: str, art_style: str) -> bool:
+    """Reload current fixtures.json and merge only art_image/art_style for card_id."""
+    current = json.loads(fixtures_path.read_text(encoding="utf-8"))
+    updated = False
+    for item in current.get("cards", []):
+        if item.get("id") == card_id:
+            item["art_image"] = art_image
+            item["art_style"] = art_style
+            updated = True
+            break
+    if not updated:
+        return False
+    tmp = fixtures_path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(fixtures_path)
+    return True
 
 
 def main() -> int:
@@ -286,9 +314,7 @@ def main() -> int:
         image_meta = wait_for_image(server, prompt_id)
         image_bytes = fetch_image_bytes(server, image_meta)
         prov = save_art_with_provenance(card["id"], image_bytes, plan, art_dir=art_dir, source_tool="batch_art")
-        card["art_image"] = prov["output_file"]
-        card["art_style"] = style_id
-        fixtures_path.write_text(json.dumps(fixtures, indent=2) + "\n", encoding="utf-8")
+        update_fixture_art(fixtures_path, card["id"], prov["output_file"], style_id)
         subprocess.run([sys.executable, str(ROOT / "render.py")], check=True)
         print(f"  Saved {art_dir / (card['id'] + '.png')} (sha256={prov['output_sha256'][:12]}) and updated preview.html")
 
