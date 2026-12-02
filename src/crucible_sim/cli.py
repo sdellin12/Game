@@ -260,6 +260,7 @@ def main(argv: list[str] | None = None) -> int:
     batch.add_argument("--checkpoint", type=Path, required=True)
     batch.add_argument("--control-file", type=Path, help="optional UTF-8 file containing pause or cancel")
     batch.add_argument("--limit", type=int, default=100)
+    batch.add_argument("--workers", type=int, default=1, help="worker processes for combat execution (1 = single-process)")
     batch.add_argument("--output", type=Path, required=True)
     groups = sub.add_parser("groups", help="equal-budget group combat enumeration")
     groups.add_argument("--condition", choices=("baseline", "wounded", "exhausted", "shielded", "mixed"), default="baseline")
@@ -365,7 +366,7 @@ def main(argv: list[str] | None = None) -> int:
                         raise CombatError("control file must be empty or contain pause or cancel")
                     return value or None
                 records = run_batch(args.checkpoint, args.limit, scenarios=inputs,
-                                    progress=show_progress, control=control)
+                                    progress=show_progress, control=control, workers=args.workers)
                 progress = checkpoint_status(args.checkpoint)
                 progress.update(requested_combats=len(inputs), pending_combats=len(inputs) - len(records),
                                 run_status=stop_status or ("completed" if len(records) == len(inputs) else "batch_limit"))
