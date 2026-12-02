@@ -3,19 +3,47 @@
 from contextlib import closing
 import csv
 from datetime import datetime, timezone
+import hashlib
 import html
 import json
 import platform
 import sqlite3
 from pathlib import Path
 
+from crucible_content.practice import pack_hash
 from crucible_core import CombatError
 from crucible_core.coverage import MATCH_COVERAGE
-from crucible_play.package_eval import POLICIES, evaluate_game
+from crucible_play.package_eval import POLICIES, evaluate_game, study_content
 from crucible_play.persistence import runtime_fingerprint
 from .cli import canonical, digest
 
 MATCH_BATCH_SCHEMA = 1
+
+
+def _module_bytes(module) -> bytes:
+    source = Path(module.__file__)
+    if source.suffix == ".py" and source.is_file():
+        return source.read_bytes()
+    import marshal
+    return marshal.dumps(module.__loader__.get_code(module.__name__))
+
+
+def match_runtime_fingerprint() -> str:
+    """Fingerprint covering core runtime, evaluator, policies, and study content."""
+    import crucible_content.practice as practice_mod
+    import crucible_play.opponent as opp_mod
+    import crucible_play.package_eval as eval_mod
+    import crucible_play.package_opponent as pkg_opp_mod
+    import crucible_play.tactics as tactics_mod
+
+    pool, decks = study_content()
+    h = hashlib.sha256()
+    h.update(runtime_fingerprint().encode("utf-8"))
+    for mod in (practice_mod, eval_mod, opp_mod, pkg_opp_mod, tactics_mod):
+        h.update(_module_bytes(mod))
+    h.update(pack_hash(pool).encode("utf-8"))
+    h.update(canonical(decks).encode("utf-8"))
+    return h.hexdigest()
 
 
 def build_match_jobs(
@@ -36,6 +64,8 @@ def build_match_jobs(
         raise CombatError("command_limit must be a positive integer")
     if not seeds:
         raise CombatError("at least one seed is required")
+    if len(set(seeds)) != len(seeds):
+        raise CombatError("duplicate seeds are not allowed")
 
     seats = tuple(f"P{i + 1}" for i in range(players))
     jobs: list[dict] = []
@@ -54,7 +84,11 @@ def build_match_jobs(
     return jobs
 
 
-def run_match_job(job: dict) -> dict:
+def _expected_job_id(job: dict, fp: str | None = None) -> str:
+    return digest({"runtime": match_runtime_fingerprint() if fp is None else fp, "job": job})
+
+
+def run_match_job(job: dict, *, fp: str | None = None) -> dict:
     """Execute one full match through crucible_play.package_eval.evaluate_game."""
     raw = evaluate_game(
         players=job["players"],
@@ -65,7 +99,7 @@ def run_match_job(job: dict) -> dict:
         limit=job["command_limit"],
     )
     normalized = json.loads(canonical(raw))
-    job_id = digest({"runtime": runtime_fingerprint(), "job": job})
+    job_id = _expected_job_id(job, fp)
     return {
         "schema_version": MATCH_BATCH_SCHEMA,
         "job_id": job_id,
@@ -74,6 +108,28 @@ def run_match_job(job: dict) -> dict:
         "result": normalized,
         "result_hash": digest(normalized),
     }
+
+
+def _validate_saved_record(raw_record: str, expected_job: dict, fp: str) -> None:
+    try:
+        rec = json.loads(raw_record)
+    except json.JSONDecodeError as exc:
+        raise CombatError("corrupt checkpoint record JSON") from exc
+    if not isinstance(rec, dict):
+        raise CombatError("checkpoint record must be a JSON object")
+    expected_keys = {"schema_version", "job_id", "status", "job", "result", "result_hash"}
+    if set(rec.keys()) != expected_keys:
+        raise CombatError("checkpoint record envelope mismatch")
+    if rec["schema_version"] != MATCH_BATCH_SCHEMA or rec["status"] != "completed_match":
+        raise CombatError("checkpoint record schema/status mismatch")
+    if rec["job"] != expected_job:
+        raise CombatError("checkpoint record job mismatch")
+    if rec["job_id"] != _expected_job_id(expected_job, fp):
+        raise CombatError("checkpoint record job_id mismatch")
+    if rec["result_hash"] != digest(rec["result"]):
+        raise CombatError("checkpoint record result_hash mismatch")
+    if raw_record != canonical(rec):
+        raise CombatError("checkpoint record non-canonical encoding")
 
 
 def run_match_batch(
@@ -87,11 +143,14 @@ def run_match_batch(
     """Run or resume a bounded full-match batch with atomic SQLite Checkpoints."""
     if type(limit) is not int or limit < 1:
         raise CombatError("limit must be a positive integer")
+    if len({digest(j) for j in jobs}) != len(jobs):
+        raise CombatError("duplicate match jobs are not allowed")
+    fp = match_runtime_fingerprint()
     path.parent.mkdir(parents=True, exist_ok=True)
     pin = canonical({
         "schema": MATCH_BATCH_SCHEMA,
         "kind": "matches",
-        "runtime": runtime_fingerprint(),
+        "runtime": fp,
         "jobs": digest(jobs),
     })
 
@@ -108,9 +167,7 @@ def run_match_batch(
         if set(saved) - set(range(len(jobs))):
             raise CombatError("invalid checkpoint job ordinal")
         for ordinal, raw_record in saved.items():
-            rec = json.loads(raw_record)
-            if rec.get("job") != jobs[ordinal] or rec.get("result_hash") != digest(rec.get("result")):
-                raise CombatError("checkpoint record integrity mismatch")
+            _validate_saved_record(raw_record, jobs[ordinal], fp)
         db.execute(
             "CREATE TABLE IF NOT EXISTS attempts ("
             "id INTEGER PRIMARY KEY, ordinal INTEGER NOT NULL, "
@@ -134,7 +191,7 @@ def run_match_batch(
                 break
             error = None
             try:
-                record = canonical(run_match_job(job))
+                record = canonical(run_match_job(job, fp=fp))
                 status = "completed"
             except Exception as exc:
                 status = "error"
@@ -168,7 +225,11 @@ def match_checkpoint_status(path: Path) -> dict:
     if not path.is_file():
         raise CombatError("checkpoint does not exist")
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        completed = db.execute("SELECT count(*) FROM results").fetchone()[0]
+        rows = list(db.execute("SELECT ordinal, record FROM results ORDER BY ordinal"))
+        saved_jobs = len(rows)
+        completed_matches = sum(
+            1 for _, raw in rows if json.loads(raw)["result"]["status"] == "completed"
+        )
         exists = db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='attempts'"
         ).fetchone()
@@ -177,9 +238,11 @@ def match_checkpoint_status(path: Path) -> dict:
             for row in db.execute("SELECT ordinal, status, error, recorded_at FROM attempts ORDER BY id")
         ] if exists else []
         failed = {a["ordinal"] for a in attempts if a["status"] == "error"}
-        finished = {r[0] for r in db.execute("SELECT ordinal FROM results")}
+        finished = {ordinal for ordinal, _ in rows}
         return {
-            "completed_matches": completed,
+            "saved_jobs": saved_jobs,
+            "completed_matches": completed_matches,
+            "incomplete_matches": saved_jobs - completed_matches,
             "recorded_attempts": len(attempts),
             "error_attempts": sum(a["status"] == "error" for a in attempts),
             "failed_jobs_pending_retry": len(failed - finished),
@@ -257,7 +320,7 @@ def export_match_report(
             "implemented": list(MATCH_COVERAGE["implemented"]),
             "excluded": list(MATCH_COVERAGE["excluded"]),
         },
-        "runtime_fingerprint": runtime_fingerprint(),
+        "runtime_fingerprint": match_runtime_fingerprint(),
         "python_version": platform.python_version(),
         "record_count": len(records),
     }
@@ -328,21 +391,26 @@ def export_match_report(
 
 
 def verify_match_export(directory: Path) -> int:
-    """Re-execute every exported match via evaluate_game and reject any mismatch."""
+    """Re-execute every exported match via evaluate_game and reject any canonical mismatch."""
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     if manifest.get("kind") != "matches":
         raise CombatError("export is not a match batch")
-    if manifest.get("runtime_fingerprint") != runtime_fingerprint():
+    fp = match_runtime_fingerprint()
+    if manifest.get("runtime_fingerprint") != fp:
         raise CombatError("runtime version differs; replay with the recorded revision")
     count = 0
     seen_ids: set[str] = set()
     with (directory / "results.jsonl").open(encoding="utf-8") as fh:
         for line in fh:
-            if not line.strip():
+            raw_line = line.rstrip("\r\n")
+            if not raw_line:
                 continue
-            r = json.loads(line)
-            actual = run_match_job(r["job"])
-            if r != actual or r["job_id"] in seen_ids:
+            r = json.loads(raw_line)
+            try:
+                actual = run_match_job(r["job"], fp=fp)
+            except (KeyError, TypeError, ValueError) as exc:
+                raise CombatError(f"invalid match job at record {count + 1}: {exc}") from exc
+            if raw_line != canonical(actual) or r["job_id"] in seen_ids:
                 raise CombatError(f"match replay divergence/duplicate at record {count + 1}")
             seen_ids.add(r["job_id"])
             count += 1

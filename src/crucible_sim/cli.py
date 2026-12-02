@@ -330,14 +330,14 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 progress = match_checkpoint_status(args.checkpoint)
                 progress.update(
-                    requested_matches=len(jobs),
-                    pending_matches=len(jobs) - len(records),
+                    requested_jobs=len(jobs),
+                    pending_jobs=len(jobs) - len(records),
                     run_status=stop_status or ("completed" if len(records) == len(jobs) else "batch_limit"),
                 )
                 exp_name = f"matches {args.players}p {args.deck} ({args.policy})"
                 export_match_report(records, args.output, exp_name, progress=progress)
-                print(f"Checkpoint contains {len(records)}/{len(jobs)} matches; report: {args.output}")
-                return 2 if progress["failed_jobs_pending_retry"] else (130 if stop_status == "cancelled" else 0)
+                print(f"Checkpoint contains {len(records)}/{len(jobs)} match jobs; report: {args.output}")
+                return 130 if stop_status == "cancelled" else (2 if progress["failed_jobs_pending_retry"] else 0)
             if args.command == "batch":
                 from .batch import run_batch, checkpoint_status
                 if args.experiment == "groups":
