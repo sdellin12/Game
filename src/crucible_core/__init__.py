@@ -14,13 +14,28 @@ from .match import (
     validate_card_def,
 )
 
+from .match_replay import (
+    REPLAY_SCHEMA_VERSION, build_match_replay, deserialize_command,
+    rules_and_content_hash, serialize_command, state_hash, verify_match_replay,
+)
+from .observations import (
+    AttackerOption, BlockerOption, LegalDecisionSpec, PlayerObservation,
+    PublicObservation, PublicPlayerView, legal_decisions, observe,
+    observe_public,
+)
+
 __all__ = [
-    "Attack", "AttackDeclaration", "BattlefieldCreature", "CardDef",
-    "CardInstance", "CombatError", "CombatResult", "CombatState", "Concede",
-    "Creature", "DamageEvent", "DeclareAttacks", "DeclareBlocks", "DeckSpec",
-    "DiscardCards", "MATCH_COVERAGE_MANIFEST", "MatchCommand", "MatchConfig",
-    "MatchError", "MatchEvent", "MatchOutcome", "MatchState", "OrderBlockers",
-    "PassPhase", "PendingCombat", "Player", "PlayerMatchState", "Shield",
-    "SubmitRedraw", "SummonCard", "TransitionResult", "card_def_from_dict",
-    "create_match", "resolve_combat", "submit", "validate_card_def",
+    "Attack", "AttackDeclaration", "AttackerOption", "BattlefieldCreature",
+    "BlockerOption", "CardDef", "CardInstance", "CombatError", "CombatResult",
+    "CombatState", "Concede", "Creature", "DamageEvent", "DeclareAttacks",
+    "DeclareBlocks", "DeckSpec", "DiscardCards", "LegalDecisionSpec",
+    "MATCH_COVERAGE_MANIFEST", "MatchCommand", "MatchConfig", "MatchError",
+    "MatchEvent", "MatchOutcome", "MatchState", "OrderBlockers", "PassPhase",
+    "PendingCombat", "Player", "PlayerMatchState", "PlayerObservation",
+    "PublicObservation", "PublicPlayerView", "REPLAY_SCHEMA_VERSION", "Shield",
+    "SubmitRedraw", "SummonCard", "TransitionResult", "build_match_replay",
+    "card_def_from_dict", "create_match", "deserialize_command",
+    "legal_decisions", "observe", "observe_public", "resolve_combat",
+    "rules_and_content_hash", "serialize_command", "state_hash", "submit",
+    "validate_card_def", "verify_match_replay",
 ]
