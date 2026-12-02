@@ -1,0 +1,145 @@
+from contextlib import closing
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from crucible_core import CombatError
+from crucible_sim.cli import main as cli_main
+from crucible_sim.match_batch import (
+    build_match_jobs, match_checkpoint_status, match_runtime_fingerprint,
+    run_match_batch, verify_match_export,
+)
+
+
+class RealMatchBatchTests(unittest.TestCase):
+    def test_cli_matches_run_verify_and_canonical_tamper_rejection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ckpt = root / "matches.sqlite"
+            out = root / "report"
+            rc = cli_main([
+                "matches",
+                "--players", "2",
+                "--deck", "control",
+                "--policy", "baseline",
+                "--seeds", "1",
+                "--command-limit", "120",
+                "--checkpoint", str(ckpt),
+                "--output", str(out),
+            ])
+            self.assertEqual(rc, 0)
+            summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["total_matches"], 2)
+            self.assertEqual(summary["completed_matches"] + summary["incomplete_matches"], 2)
+            self.assertEqual(summary["progress"]["saved_jobs"], 2)
+            self.assertEqual(summary["progress"]["completed_matches"], summary["completed_matches"])
+            self.assertEqual(cli_main(["verify", str(out)]), 0)
+            self.assertEqual(verify_match_export(out), 2)
+
+            # Numeric float tamper in result (120 -> 120.0) must be rejected by canonical check
+            lines = (out / "results.jsonl").read_text(encoding="utf-8").splitlines()
+            self.assertIn('"commands":120', lines[0])
+            lines[0] = lines[0].replace('"commands":120', '"commands":120.0', 1)
+            (out / "results.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            with self.assertRaises(CombatError):
+                verify_match_export(out)
+
+    def test_real_pause_resume_duplicate_seeds_and_job_id_tamper(self):
+        with self.assertRaises(CombatError):
+            build_match_jobs(players=2, seeds=["dup", "dup"], deck="control", policy="baseline", command_limit=80)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            jobs = build_match_jobs(players=2, seeds=["s0"], deck="control", policy="baseline", command_limit=80)
+            full_ckpt = root / "full.sqlite"
+            full_records = run_match_batch(full_ckpt, jobs, limit=10)
+            self.assertEqual(len(full_records), 2)
+
+            # Trigger real cooperative pause after job 0, then resume
+            paused_ckpt = root / "paused.sqlite"
+            calls = 0
+
+            def pause_after_first():
+                nonlocal calls
+                calls += 1
+                return None if calls == 1 else "pause"
+
+            events = []
+            part1 = run_match_batch(
+                paused_ckpt, jobs, limit=10, control=pause_after_first, progress=events.append,
+            )
+            self.assertEqual(len(part1), 1)
+            self.assertEqual(events[-1]["status"], "paused")
+
+            part2 = run_match_batch(paused_ckpt, jobs, limit=10)
+            self.assertEqual(part2, full_records)
+
+            # Changed inputs reject without discarding completed jobs
+            other_jobs = build_match_jobs(players=2, seeds=["s0"], deck="package", policy="baseline", command_limit=80)
+            with self.assertRaises(CombatError):
+                run_match_batch(paused_ckpt, other_jobs, limit=10)
+            self.assertEqual(match_checkpoint_status(paused_ckpt)["saved_jobs"], 2)
+
+            # Tampered job_id inside checkpoint must reject on resume
+            with closing(sqlite3.connect(paused_ckpt)) as db:
+                raw = db.execute("SELECT record FROM results WHERE ordinal=0").fetchone()[0]
+                rec = json.loads(raw)
+                rec["job_id"] = "0" * 64
+                db.execute("UPDATE results SET record=? WHERE ordinal=0", (json.dumps(rec),))
+                db.commit()
+            with self.assertRaises(CombatError):
+                run_match_batch(paused_ckpt, jobs, limit=10)
+
+    def test_incomplete_progress_and_cancel_after_failure_returns_130(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # command-limit=1 produces 2 saved_jobs with 0 completed_matches
+            inc_ckpt = root / "inc.sqlite"
+            inc_out = root / "inc_out"
+            rc = cli_main([
+                "matches", "--players", "2", "--seeds", "1", "--command-limit", "1",
+                "--checkpoint", str(inc_ckpt), "--output", str(inc_out),
+            ])
+            self.assertEqual(rc, 0)
+            st = match_checkpoint_status(inc_ckpt)
+            self.assertEqual(st["saved_jobs"], 2)
+            self.assertEqual(st["completed_matches"], 0)
+            self.assertEqual(st["incomplete_matches"], 2)
+
+            # Failure on job 0 followed by cancel before job 1 must still return 130
+            fail_ckpt = root / "fail_cancel.sqlite"
+            ctrl = root / "ctrl.txt"
+            out = root / "fail_cancel_out"
+
+            def boom(job, *, fp=None):
+                ctrl.write_text("cancel", encoding="utf-8")
+                raise RuntimeError("injected failure")
+
+            with patch("crucible_sim.match_batch.run_match_job", side_effect=boom):
+                rc2 = cli_main([
+                    "matches", "--players", "2", "--seeds", "1", "--command-limit", "80",
+                    "--checkpoint", str(fail_ckpt), "--control-file", str(ctrl), "--output", str(out),
+                ])
+            self.assertEqual(rc2, 130)
+            self.assertEqual(match_checkpoint_status(fail_ckpt)["failed_jobs_pending_retry"], 1)
+
+    def test_runtime_fingerprint_changes_when_session_module_changes(self):
+        import crucible_play.session as session_mod
+        from crucible_sim import match_batch
+        orig_fn = match_batch._module_bytes
+        base_fp = match_runtime_fingerprint()
+
+        def tweaked(mod):
+            data = orig_fn(mod)
+            return data + b"\n# modified session" if mod is session_mod else data
+
+        with patch("crucible_sim.match_batch._module_bytes", side_effect=tweaked):
+            changed_fp = match_runtime_fingerprint()
+        self.assertNotEqual(base_fp, changed_fp)
+
+
+if __name__ == "__main__":
+    unittest.main()
