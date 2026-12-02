@@ -1,9 +1,8 @@
 # Combat Lab v0.1 — Run Locally
 
-This is the first runnable slice, not the complete desktop app. Requires Python
-3.11 or newer. It has no third-party runtime dependencies, API keys or network
-calls. No GPU is used. Windows execution/packaging still needs actual Windows
-validation; this slice has been exercised on Linux Python 3.12.
+The Combat Lab provides combat-only experiments and resumable full-match
+simulations. It requires Python 3.11 or newer and has no third-party runtime
+dependencies, API keys, network calls, or GPU requirement.
 
 From a checkout of this branch, open a terminal in the repository directory.
 Each command below is **one line**.
@@ -38,8 +37,8 @@ py -3 run_lab.py run examples/breakthrough.json --output lab-runs/breakthrough
 
 Substitute `python3` for `py -3` on Linux/macOS. Reports export `manifest.json`,
 `summary.json`, `results.csv`, `results.jsonl`, and `report.html`. JSONL stores
-each scenario input, exact damage events and result hashes for replay. All
-information is public combat state; no full-match private hands exist yet.
+each scenario input, exact damage events and result hashes for replay. Match
+reports are aggregate simulation outputs; they are not live household games.
 
 ## What the matrix actually measures
 
@@ -60,9 +59,8 @@ abilities to its candidates. Exact fixture tests cover special interactions.
 ## Explicit limitations and experimental defaults
 
 - This combat-only input/export path does not run turn/deck/leader/trigger logic.
-  A restricted local match harness implements those separately in PLAY_HARNESS.md.
-  Resumable lab jobs, desktop inspection and the Windows lab bundle are implemented
-  below; multiprocessing and full household-client delivery remain future work.
+  The separate full-match batch runner simulates supported local policies on the
+  `crucible_core` engine; it does not make combat batches full-match simulations.
 - Lethal-player IDs are diagnostic only; the combat kernel never declares a winner.
 - All damage resolves from the same pre-damage snapshot. Each creature belongs
   to one group; several challengers can share one target.
@@ -115,8 +113,9 @@ commits atomically. Completed jobs are replay-checked before resuming; changed
 engine/profile/input hashes reject. Reports contain completed combats only;
 the CLI shows progress against all 1,156 encounters. These remain combat-only.
 The checkpoint is local SQLite data, unrelated to family game saves. Keep it
-for resume; deleting it restarts the experiment. This first runner is sequential;
-process workers, equal-budget groups and GUI controls remain future work.
+for resume; deleting it restarts the experiment. Use `--workers N` to run combat
+jobs in parallel (`N` must be positive; default is 1). Use one process per
+checkpoint at a time.
 
 ## Equal-budget creature groups
 
@@ -150,8 +149,31 @@ Changing budget, scenario ordering, profiles or engine rejects resume before
 adding results. Existing matrix checkpoints keep their original format and work
 with the default `batch` experiment. No checkpoint migration is required.
 The runner still generates inputs and validates saved results in memory; the
-limit bounds new combat jobs, not startup memory or validation work. One process
-should use a given checkpoint at a time. No parallel scheduling is implemented.
+limit bounds new combat jobs, not startup memory or validation work. Use one
+process per checkpoint at a time.
+
+## Full-match batches
+
+`matches` runs complete seat-rotated games through `crucible_core`, using the
+selected player count, deck and policy. A seed rotation runs one match per seat;
+`--seeds` is the number of rotations, so two players and two seeds produce four
+matches. The SQLite checkpoint supports pause, resume and report verification.
+
+```powershell
+py -3 run_lab.py matches --players 2 --deck package --policy baseline --seeds 2 --checkpoint lab-runs/matches.sqlite --limit 100 --output lab-runs/matches-1
+py -3 run_lab.py verify lab-runs/matches-1
+```
+
+Use the same checkpoint and settings, with a new output directory, to resume.
+`--control-file` accepts `pause` or `cancel` as with combat batches. Full-match
+reports summarize games and are not interchangeable with combat encounter
+reports. On checkpoint or settings mismatch, the runner rejects resume instead
+of mixing incompatible results.
+
+On the `7929c0d` baseline, `--workers N` is available on `batch` for combat
+experiments. Match-batch worker selection through `matches --workers N` and a
+Workers field in the Full-match tab are in PR #30; use them after that change is
+merged.
 
 
 ## Batch progress and failures
@@ -214,11 +236,13 @@ From the checkout:
 py -3 run_desktop.py
 ```
 
-Requires Python with Tkinter (included with the tested Windows Python install).
-Choose matrix or groups, budget and batch size, then choose a new `.sqlite`
-checkpoint or an existing matching checkpoint. Click Run / Resume. Results go
-into a fresh `reports/<unique-id>` directory beside the checkpoint. Open latest
-report opens the standalone HTML in your browser. The window shows runner logs.
+Requires Python with Tkinter. The window has **Combat batch** and **Full-match
+batch** tabs. In Combat batch, choose matrix or groups, budget, batch size and
+worker count. In Full-match batch, set player count, deck, policy, seed
+rotations, batch size and checkpoint. Both tabs use a new `.sqlite` checkpoint
+or an existing matching checkpoint. Click Run / Resume. Results go into a fresh
+`reports/<unique-id>` directory beside the checkpoint. Open latest report opens
+the standalone HTML in your browser. The window shows runner logs.
 Pause/Cancel stop between combat jobs; Run / Resume starts the next batch.
 Closing a running window requests pause and waits for report export before exit.
 Startup validation and export can take time before a stop request is honored.
@@ -234,9 +258,9 @@ in JSON links a row to full inputs/results in results.jsonl. Ranges are separate
 extrema and may not occur together. Counts are enumerated choices, not independent
 trials or policy probabilities. Partial reports cover only jobs already completed.
 
-Desktop review on Windows confirmed readable default layout, pause/cancel,
-resume, report-link invocation, close-while-running and recovery from a malformed
-checkpoint. No packaged executable or full-match simulation is supplied.
+Desktop controls share run, pause/cancel, resume, and report-opening behavior
+across both tabs. Full-match simulations use the match batch runner and are
+separate from the combat replay inspector described below.
 
 ## Replay inspector
 
@@ -246,7 +270,8 @@ runs in a background thread so the desktop remains responsive. Search by scenari
 name or job ID, select an encounter, and inspect the public before/after boards,
 declarations and simultaneous damage calculations. A mismatched engine or altered
 record is rejected. This is a single-combat inspector, not a turn-by-turn match
-replay. Data is loaded into memory. No hidden hands or full-match state exist.
+replay. Data is loaded into memory. This inspector covers combat encounters;
+full-match batches have their own aggregate reports and verification command.
 
 ## Portable Windows app
 
