@@ -16,6 +16,6 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(verify(root / 'report'), 2)
 
     def test_invalid_configuration_rejected(self):
-        for experiment, budget, limit in [('matches', 1, 1), ('groups', 4, 1), ('matrix', 1, 0)]:
+        for experiment, budget, limit in [('unknown', 1, 1), ('groups', 4, 1), ('matrix', 1, 0)]:
             with self.assertRaises(ValueError):
                 batch_command('a', 'b', 'c', experiment, budget, limit)
