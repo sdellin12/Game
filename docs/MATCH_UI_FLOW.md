@@ -1,6 +1,7 @@
 # Local match screen
-Updated 2026-11-24. This is a usable-screen implementation slice, not a
-family-test readiness signoff. Human testing remains deferred in REQUIREMENTS.md.
+Updated 2026-12-02. The guided walkthrough and minimum-window review are
+implemented for the local harness; human testing remains deferred in
+REQUIREMENTS.md.
 
 ## Flow and information placement
 1. The lobby guides seat selection, reserve identity/deck application and Ready.
@@ -23,6 +24,18 @@ family-test readiness signoff. Human testing remains deferred in REQUIREMENTS.md
    any view refresh closes review dialogs and destroys stale private widgets.
 5. Public discards, exile, durations and recent events follow the hand. Use the
    vertical scrollbar for a large board/hand. Computer seats remain inaccessible.
+
+## Match guide and session controls
+The optional Match guide follows the current public phase and acknowledged seat:
+setup, opening hand, Main, combat, response windows, required choices, pending
+effects, waiting, cleanup, handoff, pause and results each receive short, contextual
+instructions. “Go to this step” focuses the matching section or first available
+control; it never issues a game command. During handoff, its copy names only the
+next seat and reminds players to keep private cards hidden.
+
+Session setup is expanded in the lobby and collapses after the match starts. Save,
+Load, Resume and Hide remain outside the collapsed controls. Players can reopen
+setup controls at any point; changing their visibility does not alter the session.
 
 ## Payment and target review
 The scrollable review shows cost, available ordinary resources, token choices,
@@ -107,11 +120,17 @@ metadata and unpublished local card-editor assets are not integrated here.
 - `test_required_choice_ui.py` checks exact-count discards, request/order identities,
   NEXT direction, empty groups, pause/refill gating, hide behavior and registered
   shortcut destinations. Tests use hidden windows; no owner testing is requested.
+- `tests/test_match_guide.py` checks opening/Main focus, route changes, handoff
+  privacy, no-action navigation, and full-width 2/4-player layouts at 950×700. The
+  Windows visual pass covered setup and active play for both player counts, plus
+  opening, combat response, required choice and match result. Combat and required
+  choice were representative projected states; the result used a real concession.
+  The pass caught a packing issue that had reduced the table to half width; the table
+  now spans the available window.
 - No rule, save-schema, pack, bot-policy or card-template changes are involved.
   Rollback is selecting --debug-ui or reverting the presentation change.
 
 ## Next slice
-Next integrate a coherent match walkthrough and review small-window/focus behavior
-across the whole default flow. The UI still uses native widgets. Visual review, accessibility,
-mouse/touch interactions and real device checks remain outstanding before deciding
-whether a family session is appropriate. Automated widget checks are not that review.
+Issue #14 completes the contextual guide and 2/4-player 950×700 visual/focus
+review. Further accessibility, touch interaction and real device checks remain
+future work before deciding whether a family session is appropriate.

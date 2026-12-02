@@ -1,9 +1,9 @@
 # The Crucible - Resume Here
-Updated: 2026-11-30
+Updated: 2026-12-02
 
 ## Current checkpoint
-- Branch: feature/combat-coverage-and-timing; draft PR #2.
-- Latest checkpoint: AI illustration brief and verified Card Studio review; existing app checkpoint remains intact.
+- Main checkpoint: PR #2 merged; PR #17 for issue #14 is open for review.
+- Latest checkpoint: contextual Match guide, no-action navigation/focus and 950×700 visual review complete.
 - Combat lab: desktop, portable build, checkpoint runner and replay inspector.
 - Card templates: standard/full-art v1 complete; design/cards contains sources.
 - Art guidance: CARD_ART_AI_INSTRUCTIONS.md; source/visual findings: CARD_STUDIO_REVIEW.md.
@@ -15,7 +15,7 @@ Updated: 2026-11-30
 Art next: consistent model/profile selection and generation provenance; CARD_STUDIO_REVIEW.md.
 Budgeted policy fixes both known losses; fresh case wins 6/18 vs baseline 4/18, with one regression; live bots stay baseline.
 Owner deferred human testing: REQUIREMENTS.md; FAMILY_PLAYTEST.md is a future checklist.
-Recommended next: guided walkthrough and whole-flow focus/small-window checks; MATCH_UI_FLOW.md owns UI scope/limits.
+Recommended next: complete review on PR #17; MATCH_UI_FLOW.md records the verified UI scope and remaining device/accessibility work.
 Versioned implementation coverage: coverage.py v14; default pack v9 / opt-in package v1; save schema v6 / compatibility 1.
 
 ## Read only the relevant entry

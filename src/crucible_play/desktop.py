@@ -36,24 +36,59 @@ class PlayWindow:
             root.bind('<Alt-h>',lambda event:self.hide())
         outer=ttk.Frame(root,padding=14);outer.pack(fill='both',expand=True)
         ttk.Label(outer,text='THE CRUCIBLE  /  LOCAL RULES HARNESS',style='Heading.TLabel').pack(anchor='w')
-        ttk.Label(outer,text='Practice against computer seats, or use local hotseat play. Leader summons and recovery are enabled.').pack(anchor='w',pady=(2,8))
-        bar=ttk.Frame(outer);bar.pack(fill='x')
+        self.session_options=tk.BooleanVar(value=True);self._setup_phase=None
+        self.session_settings=ttk.Frame(outer);self.session_settings.pack(fill='x')
+        ttk.Label(self.session_settings,text='Practice against computer seats, or use local hotseat play. Leader summons and recovery are enabled.').pack(anchor='w',pady=(2,8))
+        bar=ttk.Frame(self.session_settings);bar.pack(fill='x')
         ttk.Label(bar,text='Seats').pack(side='left')
         self.count=tk.IntVar(value=len(self.session.view()['players']));ttk.Spinbox(bar,from_=2,to=4,width=3,textvariable=self.count).pack(side='left',padx=4)
         self.new_button=ttk.Button(bar,text='New lobby',command=self.new_lobby);self.new_button.pack(side='left')
         self.computer_mode=tk.BooleanVar(value=bool(self.session.bots))
         ttk.Checkbutton(bar,text='New lobby: computers in P2-P4',variable=self.computer_mode).pack(side='left',padx=8)
-        ttk.Button(bar,text='Hide private hand / public view',command=self.hide).pack(side='right')
-        bar=ttk.Frame(outer);bar.pack(fill='x',pady=(6,0))
+        bar=ttk.Frame(outer);bar.pack(fill='x',pady=(6,0));self.file_bar=bar
+        if not debug_ui:ttk.Checkbutton(bar,text='Session setup',variable=self.session_options,command=self.update_session_options).pack(side='left')
         ttk.Button(bar,text='Save game...',command=self.save_game).pack(side='left',padx=(8,2))
         ttk.Button(bar,text='Load game...',command=self.load_game).pack(side='left',padx=2)
         self.resume_button=ttk.Button(bar,text='Resume saved game',command=self.resume_game)
         self.resume_button.pack(side='left',padx=2)
+        ttk.Button(bar,text='Hide private hand / public view',command=self.hide).pack(side='right')
         self.seatbar=ttk.Frame(outer);self.seatbar.pack(fill='x',pady=8)
         self.notice=tk.StringVar(value='Choose a seat to select a deck and reserve identity.')
         ttk.Label(outer,textvariable=self.notice,wraplength=1030).pack(anchor='w',pady=(0,8))
+        self.show_guide=tk.BooleanVar(value=False)
+        if not debug_ui:
+            ttk.Checkbutton(outer,text='Match guide',variable=self.show_guide,command=self.update_guide).pack(anchor='w')
+        self.guide=ttk.LabelFrame(outer,text='Match guide',padding=6)
+        self.guide_text=tk.StringVar()
+        ttk.Label(self.guide,textvariable=self.guide_text,wraplength=820).pack(anchor='w')
+        ttk.Button(self.guide,text='Go to this step',command=self.follow_guide).pack(anchor='w')
         self.body=ttk.Frame(outer);self.body.pack(fill='both',expand=True)
         self.render();self._schedule_bots()
+
+    def update_session_options(self):
+        if self.debug_ui or self.session_options.get():
+            self.session_settings.pack(fill='x',before=self.file_bar)
+        else:
+            self.session_settings.pack_forget()
+
+    def update_guide(self, view=None):
+        from .walkthrough import guidance
+        view=self.session.view(self.gate.actor) if view is None else view
+        title,detail,self._guide_destination=guidance(view,self.gate.actor,self.gate.pending)
+        self.guide_text.set(title+' — '+detail)
+        if self.show_guide.get() and not self.debug_ui:
+            self.guide.pack(fill='x',before=self.body,pady=4)
+        else:
+            self.guide.pack_forget()
+
+    def follow_guide(self):
+        from .walkthrough import focus_first
+        if self.session.paused and not self.gate.pending:
+            self.resume_button.focus_set()
+        elif self._guide_destination in self._match_navigation:
+            self.navigate_match(self._guide_destination)
+        else:
+            focus_first(self.body if self.gate.pending or self.gate.actor else self.seatbar)
 
     def _destroyed(self, event):
         if event.widget==self.root and self._bot_timer is not None:
@@ -143,6 +178,9 @@ class PlayWindow:
 
     def navigate_match(self,key):
         button=self._match_navigation.get(key)
+        if callable(button):
+            button()
+            return 'break'
         if button is not None and button.winfo_exists() and str(button.cget('state'))!='disabled':button.invoke()
         return 'break'
 
@@ -179,6 +217,12 @@ class PlayWindow:
         for frame in (self.body,self.seatbar):
             for child in frame.winfo_children():child.destroy()
         view=self.session.view(self.gate.actor)
+        setup_phase=view.get('phase')=='lobby'
+        if self._setup_phase!=setup_phase:
+            self._setup_phase=setup_phase
+            self.session_options.set(setup_phase)
+        self.update_session_options()
+        self.update_guide(view)
         self.resume_button.configure(state='normal' if self.session.paused else 'disabled')
         roster=view.get('setup',view)['players']
         for player in roster:
