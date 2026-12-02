@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "status": "test-candidates-not-balanced",
+  "decks": [
+    {
+      "deck_id": "aggro-curve",
+      "allow_repeats": true,
+      "assumption": "test-deck-repeats",
+      "entries": [
+        {"profile_id": "c1-aggro", "count": 10},
+        {"profile_id": "c1-balanced", "count": 8},
+        {"profile_id": "c2-aggro", "count": 8},
+        {"profile_id": "c2-balanced", "count": 6},
+        {"profile_id": "c3-aggro", "count": 5},
+        {"profile_id": "c3-balanced", "count": 3}
+      ]
+    },
+    {
+      "deck_id": "balanced-curve",
+      "allow_repeats": true,
+      "assumption": "test-deck-repeats",
+      "entries": [
+        {"profile_id": "c1-aggro", "count": 5},
+        {"profile_id": "c1-balanced", "count": 5},
+        {"profile_id": "c1-defense", "count": 4},
+        {"profile_id": "c2-aggro", "count": 4},
+        {"profile_id": "c2-balanced", "count": 6},
+        {"profile_id": "c2-defense", "count": 4},
+        {"profile_id": "c3-aggro", "count": 4},
+        {"profile_id": "c3-balanced", "count": 4},
+        {"profile_id": "c3-defense", "count": 4}
+      ]
+    },
+    {
+      "deck_id": "defense-curve",
+      "allow_repeats": true,
+      "assumption": "test-deck-repeats",
+      "entries": [
+        {"profile_id": "c1-balanced", "count": 4},
+        {"profile_id": "c1-defense", "count": 6},
+        {"profile_id": "c2-balanced", "count": 6},
+        {"profile_id": "c2-defense", "count": 8},
+        {"profile_id": "c3-balanced", "count": 6},
+        {"profile_id": "c3-defense", "count": 10}
+      ]
+    }
+  ]
+}
