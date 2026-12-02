@@ -1,0 +1,81 @@
+{
+  "schema": "crucible-art-styles-v2-sdxl-lightning",
+  "default_style": "saturday_cartoon",
+  "dimensions": {
+    "width": 768,
+    "height": 1088
+  },
+  "shared_negative": "nsfw, nude, lewd, realistic gore, blood, text, watermark, signature, card border, frame, logo, deformed, extra limbs, mutated paws, blurry, low quality, ugly",
+  "styles": {
+    "saturday_cartoon": {
+      "label": "Saturday-Morning Cartoon",
+      "checkpoint": "DreamShaperXL_Lightning-SFW.safetensors",
+      "positive_prefix": "2D Saturday morning animated series illustration, clean bold ink outlines, vibrant cel shading, expressive character design, single centered hero subject, colorful stylized background, subject framed in upper half with open space at bottom",
+      "negative_extra": "photorealistic, photograph, 3d render, oil painting, multiple characters",
+      "steps": 6,
+      "cfg": 2.0,
+      "sampler_name": "dpmpp_sde",
+      "scheduler": "karras"
+    },
+    "anime_key_art": {
+      "label": "Anime Key-Art",
+      "checkpoint": "DreamShaperXL_Lightning-SFW.safetensors",
+      "positive_prefix": "modern anime key visual illustration, crisp linework, luminous cel shading, dynamic magical rim lighting, single centered hero subject, vibrant atmospheric background, subject framed in upper half with open space at bottom",
+      "negative_extra": "photorealistic, photograph, 3d render, dull colors, multiple characters",
+      "steps": 6,
+      "cfg": 2.0,
+      "sampler_name": "dpmpp_sde",
+      "scheduler": "karras"
+    },
+    "3d_toy": {
+      "label": "3D Toy / Stylized",
+      "checkpoint": "DreamShaperXL_Lightning-SFW.safetensors",
+      "positive_prefix": "stylized 3D animated movie character render, smooth tactile materials, playful toy-like proportions, soft studio rim lighting, single centered hero subject, clean colorful background, subject framed in upper half with open space at bottom",
+      "negative_extra": "2d sketch, flat vector, photorealistic human, dark horror, multiple characters",
+      "steps": 6,
+      "cfg": 2.0,
+      "sampler_name": "dpmpp_sde",
+      "scheduler": "karras"
+    },
+    "painted_tcg": {
+      "label": "Painted TCG",
+      "checkpoint": "DreamShaperXL_Lightning-SFW.safetensors",
+      "positive_prefix": "vibrant stylized fantasy trading card illustration, expressive digital brushwork, rich saturated colors, dramatic rim lighting, single centered hero subject, scenic background, subject framed in upper half with open space at bottom",
+      "negative_extra": "photorealistic, photograph, flat clip art, sticker, multiple characters",
+      "steps": 6,
+      "cfg": 2.0,
+      "sampler_name": "dpmpp_sde",
+      "scheduler": "karras"
+    },
+    "storybook_craft": {
+      "label": "Storybook / Crafted",
+      "checkpoint": "DreamShaperXL_Lightning-SFW.safetensors",
+      "positive_prefix": "charming children's storybook illustration, warm textured gouache and colored-pencil aesthetic, cozy whimsical lighting, single centered hero subject, inviting background, subject framed in upper half with open space at bottom",
+      "negative_extra": "photorealistic, 3d render, harsh neon, dark horror, multiple characters",
+      "steps": 6,
+      "cfg": 2.0,
+      "sampler_name": "dpmpp_sde",
+      "scheduler": "karras"
+    },
+    "comic_action": {
+      "label": "Bold Comic / Action",
+      "checkpoint": "DreamShaperXL_Lightning-SFW.safetensors",
+      "positive_prefix": "dynamic modern comic book illustration, bold graphic ink shadows, energetic colors, dramatic heroic pose, single centered subject, action-filled stylized background, subject framed in upper half with open space at bottom",
+      "negative_extra": "photorealistic, monochrome, dull, blurry, multiple characters",
+      "steps": 6,
+      "cfg": 2.0,
+      "sampler_name": "dpmpp_sde",
+      "scheduler": "karras"
+    },
+    "80s_dnd_animation": {
+      "label": "80s D&D Animation",
+      "checkpoint": "DreamShaperXL_Lightning-SFW.safetensors",
+      "positive_prefix": "1980s classic fantasy cartoon cel animation, hand-inked linework, vintage Dungeons and Dragons animated series aesthetic, hand-painted gouache fantasy background, warm retro color palette, single centered hero subject, subject framed in upper half with open space at bottom",
+      "negative_extra": "photorealistic, photograph, 3d render, modern glossy anime, neon, digital vector, multiple characters",
+      "steps": 6,
+      "cfg": 2.0,
+      "sampler_name": "dpmpp_sde",
+      "scheduler": "karras"
+    }
+  }
+}
