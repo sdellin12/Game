@@ -141,6 +141,9 @@ class RealMatchBatchTests(unittest.TestCase):
         self.assertNotEqual(base_fp, changed_fp)
 
     def test_invalid_workers_rejected_and_windows_boundary_caps_safely(self):
+        from concurrent.futures import Future
+        from crucible_sim.match_batch import _execute_match_job
+
         jobs = build_match_jobs(players=2, seeds=["w0"], deck="control", policy="baseline", command_limit=40)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -150,10 +153,37 @@ class RealMatchBatchTests(unittest.TestCase):
                     run_match_batch(ckpt, jobs, limit=2, workers=bad)
                 self.assertFalse(ckpt.exists())
 
+            # Exercise the actual Windows 61-worker ProcessPoolExecutor cap with 64 pending jobs
+            many_jobs = build_match_jobs(
+                players=2, seeds=[f"cap-{i}" for i in range(32)],
+                deck="control", policy="baseline", command_limit=40,
+            )
+            self.assertEqual(len(many_jobs), 64)
+            seen_max_workers: list[int] = []
+
+            class RecordingPool:
+                def __init__(self, max_workers):
+                    seen_max_workers.append(max_workers)
+
+                def submit(self, fn, job, fp):
+                    fut = Future()
+                    fut.set_result(_execute_match_job(job, fp))
+                    return fut
+
+                def shutdown(self, wait=True, cancel_futures=False):
+                    pass
+
             cap_ckpt = root / "cap62.sqlite"
-            records = run_match_batch(cap_ckpt, jobs, limit=1, workers=62)
-            self.assertEqual(len(records), 1)
-            self.assertEqual(match_checkpoint_status(cap_ckpt)["saved_jobs"], 1)
+            stub_eval = lambda **kwargs: {"status": "completed", "winner": "P1", "commands": 1}
+            with (
+                patch("crucible_sim.match_batch.os.name", "nt"),
+                patch("crucible_sim.match_batch.ProcessPoolExecutor", RecordingPool),
+                patch("crucible_sim.match_batch.evaluate_game", side_effect=stub_eval),
+            ):
+                records = run_match_batch(cap_ckpt, many_jobs, limit=64, workers=62)
+            self.assertEqual(seen_max_workers, [61])
+            self.assertEqual(len(records), 64)
+            self.assertEqual(match_checkpoint_status(cap_ckpt)["saved_jobs"], 64)
 
     def test_parallel_workers_byte_identical_both_resume_directions_and_controls(self):
         jobs = build_match_jobs(players=2, seeds=["p0", "p1"], deck="control", policy="baseline", command_limit=40)
