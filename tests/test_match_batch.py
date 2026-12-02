@@ -9,8 +9,8 @@ from unittest.mock import patch
 from crucible_core import CombatError
 from crucible_sim.cli import main as cli_main
 from crucible_sim.match_batch import (
-    build_match_jobs, match_checkpoint_status, run_match_batch,
-    verify_match_export,
+    build_match_jobs, match_checkpoint_status, match_runtime_fingerprint,
+    run_match_batch, verify_match_export,
 )
 
 
@@ -125,6 +125,20 @@ class RealMatchBatchTests(unittest.TestCase):
                 ])
             self.assertEqual(rc2, 130)
             self.assertEqual(match_checkpoint_status(fail_ckpt)["failed_jobs_pending_retry"], 1)
+
+    def test_runtime_fingerprint_changes_when_session_module_changes(self):
+        import crucible_play.session as session_mod
+        from crucible_sim import match_batch
+        orig_fn = match_batch._module_bytes
+        base_fp = match_runtime_fingerprint()
+
+        def tweaked(mod):
+            data = orig_fn(mod)
+            return data + b"\n# modified session" if mod is session_mod else data
+
+        with patch("crucible_sim.match_batch._module_bytes", side_effect=tweaked):
+            changed_fp = match_runtime_fingerprint()
+        self.assertNotEqual(base_fp, changed_fp)
 
 
 if __name__ == "__main__":

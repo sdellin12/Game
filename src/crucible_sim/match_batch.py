@@ -34,12 +34,13 @@ def match_runtime_fingerprint() -> str:
     import crucible_play.opponent as opp_mod
     import crucible_play.package_eval as eval_mod
     import crucible_play.package_opponent as pkg_opp_mod
+    import crucible_play.session as session_mod
     import crucible_play.tactics as tactics_mod
 
     pool, decks = study_content()
     h = hashlib.sha256()
     h.update(runtime_fingerprint().encode("utf-8"))
-    for mod in (practice_mod, eval_mod, opp_mod, pkg_opp_mod, tactics_mod):
+    for mod in (practice_mod, session_mod, eval_mod, opp_mod, pkg_opp_mod, tactics_mod):
         h.update(_module_bytes(mod))
     h.update(pack_hash(pool).encode("utf-8"))
     h.update(canonical(decks).encode("utf-8"))
