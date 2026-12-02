@@ -54,12 +54,35 @@ def tiles(app, parent, view, cards, private=False, controls=None):
         if controls:controls(tile,card)
 
 
+def _focus_first_control(container):
+    """Move keyboard focus to the first enabled interactive control without activating it."""
+    focusable = (ttk.Button, ttk.Checkbutton, ttk.Radiobutton, ttk.Entry, ttk.Spinbox, tk.Listbox)
+    stack = [container]
+    while stack:
+        widget = stack.pop(0)
+        if not widget.winfo_exists():
+            continue
+        if isinstance(widget, focusable):
+            try:
+                if str(widget.cget('state')) != 'disabled':
+                    widget.focus_set()
+                    return widget
+            except tk.TclError:
+                pass
+        stack.extend(widget.winfo_children())
+    try:
+        container.focus_set()
+    except tk.TclError:
+        pass
+    return None
+
+
 def render_match(app, view):
     turn=view['turn'];own=view.get('you');actor=app.gate.actor
     heading=f"Turn {turn['turn_id']}  •  {turn['active_player']}  •  {turn['phase']}"
     if turn['recharge']:heading+='  •  RECHARGE'
     ttk.Label(app.body,text=heading,style='Heading.TLabel').pack(anchor='w')
-    ttk.Label(app.body,text=app.next_step(view),wraplength=880).pack(anchor='w',pady=4)
+    ttk.Label(app.body,text=app.next_step(view),wraplength=760).pack(anchor='w',pady=4)
     actions=ttk.Frame(app.body);actions.pack(fill='x',pady=4)
     priority=view['priority']
     ttk.Label(actions,text=f"Viewing: {actor or 'public'}  |  Priority: {priority['holder'] or priority['status']}" if priority else 'Game finished').pack(side='left')
@@ -78,10 +101,11 @@ def render_match(app, view):
         table.update_idletasks()
         table.scroll_canvas.yview_moveto(anchors[key].winfo_y()/max(1,table.winfo_height()) if anchors[key]!=table else 0)
         app._match_focus=(actor,key)
+        _focus_first_control(anchors[key])
     for label,key,enabled in (('Go to battlefield','battlefield',True),('Go to hand','hand',bool(own)),('Go to choice','choice',bool(own and own['choice'])),('Go to effects','effects',True),('Go to history','history',True)):
         button=ttk.Button(navigation,text=label,state='normal' if enabled else 'disabled',command=lambda k=key:jump(k))
         button.pack(side='left',padx=(0,6));app._match_navigation[key]=button
-    ttk.Label(app.body,text='Keyboard: Alt+1–5 sections • Alt+H hide hand • Tab moves focus • Space selects',wraplength=880).pack(anchor='w')
+    ttk.Label(app.body,text='Keyboard: Alt+1–5 sections • Alt+H hide hand • Tab moves focus • Space selects',wraplength=760).pack(anchor='w')
     if own and own['choice']:
         anchors['choice']=section(table,'Your required choice')
         anchors['choice'].configure(style='Choice.TLabelframe')
@@ -93,7 +117,7 @@ def render_match(app, view):
         for attacker,target,challenge in combat['attacks']:
             text=app.public_name(view,attacker)+' → '+(app.public_name(view,challenge) if challenge else target)
             if attacker in blockers:text+=' | Blockers: '+(', '.join(app.public_name(view,b) for b in blockers[attacker]) or 'None')
-            ttk.Label(panel,text=text,wraplength=850).pack(anchor='w')
+            ttk.Label(panel,text=text,wraplength=740).pack(anchor='w')
         if combat['stage']=='blocking':ttk.Label(panel,text='Blocker choices stay private until all defenders confirm.').pack(anchor='w')
     chain=section(table,f"Pending effects ({len(view['chain'])})")
     anchors['effects']=chain
