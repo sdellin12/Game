@@ -11,25 +11,76 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from crucible_play.package_eval import POLICIES
 
-def batch_command(checkpoint, output, control, experiment, budget, limit, condition='baseline', attack_mode='all'):
+
+def _worker_prefix():
+    return [sys.executable, '--worker'] if getattr(sys, 'frozen', False) else [sys.executable, '-u', '-m', 'crucible_sim.cli']
+
+
+def _parse_positive_int(value, label):
+    if isinstance(value, bool):
+        raise ValueError(f'{label} must be a positive integer')
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f'{label} must be a positive integer') from exc
+    if parsed < 1:
+        raise ValueError(f'{label} must be a positive integer')
+    return parsed
+
+
+def batch_command(checkpoint, output, control, experiment, budget, limit, condition='baseline', attack_mode='all', workers=1):
     if condition not in ('baseline', 'wounded', 'exhausted', 'shielded', 'mixed'):
         raise ValueError('Choose a supported group condition')
     if attack_mode not in ('all', 'subsets'):
         raise ValueError('Choose all or subsets for attacks')
-    if condition == 'mixed' and int(budget) > 2:
+    if isinstance(budget, bool):
+        raise ValueError('Budget must be 1–3 and batch size must be positive')
+    budget_int = int(budget)
+    limit_int = _parse_positive_int(limit, 'Batch size')
+    workers_int = _parse_positive_int(workers, 'Workers')
+    if condition == 'mixed' and budget_int > 2:
         raise ValueError('Mixed conditions require budget 1 or 2')
     if experiment == 'matrix' and (condition != 'baseline' or attack_mode != 'all'):
         raise ValueError('Group conditions require the groups experiment')
     if experiment not in ('matrix', 'groups'):
         raise ValueError('Choose matrix or groups')
-    if not 1 <= int(budget) <= 3 or int(limit) < 1:
+    if not 1 <= budget_int <= 3:
         raise ValueError('Budget must be 1–3 and batch size must be positive')
-    prefix = [sys.executable, '--worker'] if getattr(sys, 'frozen', False) else [sys.executable, '-u', '-m', 'crucible_sim.cli']
-    return prefix + ['batch',
-            '--experiment', experiment, '--condition', condition, '--attack-mode', attack_mode, '--budget', str(budget), '--limit', str(limit),
-            '--checkpoint', str(checkpoint), '--output', str(output),
-            '--control-file', str(control)]
+    return _worker_prefix() + [
+        'batch',
+        '--experiment', experiment, '--condition', condition, '--attack-mode', attack_mode,
+        '--budget', str(budget_int), '--limit', str(limit_int), '--workers', str(workers_int),
+        '--checkpoint', str(checkpoint), '--output', str(output),
+        '--control-file', str(control),
+    ]
+
+
+def match_batch_command(checkpoint, output, control, players, deck, policy, seeds, limit, command_limit=4000):
+    if isinstance(players, bool):
+        raise ValueError('Players must be 2, 3, or 4')
+    try:
+        players_int = int(players)
+    except (TypeError, ValueError) as exc:
+        raise ValueError('Players must be 2, 3, or 4') from exc
+    if players_int not in (2, 3, 4):
+        raise ValueError('Players must be 2, 3, or 4')
+    if deck not in ('control', 'package'):
+        raise ValueError('Choose control or package deck')
+    if policy not in POLICIES:
+        raise ValueError(f'Choose a supported policy ({", ".join(POLICIES)})')
+    seeds_int = _parse_positive_int(seeds, 'Seeds')
+    limit_int = _parse_positive_int(limit, 'Batch size')
+    command_limit_int = _parse_positive_int(command_limit, 'Command limit')
+    return _worker_prefix() + [
+        'matches',
+        '--players', str(players_int), '--deck', deck, '--policy', policy,
+        '--seeds', str(seeds_int), '--command-limit', str(command_limit_int),
+        '--limit', str(limit_int),
+        '--checkpoint', str(checkpoint), '--output', str(output),
+        '--control-file', str(control),
+    ]
 
 
 class LabWindow:
@@ -38,43 +89,75 @@ class LabWindow:
         self.process = None
         self.report = None
         self.closing = False
-        self.root.title('The Crucible — Combat Lab')
-        self.root.geometry('840x580')
-        self.root.minsize(780, 500)
+        self.root.title('The Crucible — Combat & Match Lab')
+        self.root.geometry('860x640')
+        self.root.minsize(780, 560)
         self.experiment = tk.StringVar(value='matrix')
         self.budget = tk.StringVar(value='3')
         self.condition = tk.StringVar(value='baseline')
         self.attack_mode = tk.StringVar(value='all')
         self.limit = tk.StringVar(value='100')
+        self.workers = tk.StringVar(value='1')
+        self.match_players = tk.StringVar(value='2')
+        self.match_deck = tk.StringVar(value='package')
+        self.match_policy = tk.StringVar(value='baseline')
+        self.match_seeds = tk.StringVar(value='2')
+        self.match_limit = tk.StringVar(value='10')
+        self.match_command_limit = tk.StringVar(value='4000')
         self.checkpoint = tk.StringVar()
         self.status = tk.StringVar(value='Choose a checkpoint, then Run / Resume.')
         panel = ttk.Frame(root, padding=16)
         panel.pack(fill='both', expand=True)
-        ttk.Label(panel, text='Combat experiments', font=('', 17, 'bold')).pack(anchor='w')
-        ttk.Label(panel, text='Exact combat encounters. Full matches and card balance are not established.').pack(anchor='w', pady=8)
-        form = ttk.Frame(panel)
-        form.pack(fill='x')
+        ttk.Label(panel, text='Combat & Match Lab', font=('', 17, 'bold')).pack(anchor='w')
+        ttk.Label(panel, text='Resumable combat enumerations and seat-rotated full-match batches on crucible_core.').pack(anchor='w', pady=6)
+        self.notebook = ttk.Notebook(panel)
+        self.notebook.pack(fill='x', pady=(0, 8))
         self.fields = []
+
+        self.combat_tab = ttk.Frame(self.notebook, padding=10)
+        self.notebook.add(self.combat_tab, text='Combat batch')
         for row, (label, variable, values) in enumerate([
             ('Experiment', self.experiment, ('matrix', 'groups')),
             ('Group resource budget', self.budget, ('1', '2', '3')),
             ('New attempts per batch', self.limit, None),
             ('Group condition', self.condition, ('baseline', 'wounded', 'exhausted', 'shielded', 'mixed')),
             ('Attacks', self.attack_mode, ('all', 'subsets')),
+            ('Workers', self.workers, None),
         ]):
-            ttk.Label(form, text=label).grid(row=row, column=0, sticky='w', pady=4)
-            field = ttk.Combobox(form, textvariable=variable, values=values, state='readonly') if values else ttk.Entry(form, textvariable=variable)
+            ttk.Label(self.combat_tab, text=label).grid(row=row, column=0, sticky='w', pady=3)
+            field = ttk.Combobox(self.combat_tab, textvariable=variable, values=values, state='readonly') if values else ttk.Entry(self.combat_tab, textvariable=variable)
             field.grid(row=row, column=1, sticky='ew', padx=10)
             self.fields.append(field)
-        ttk.Label(form, text='Checkpoint').grid(row=5, column=0, sticky='w')
-        field = ttk.Entry(form, textvariable=self.checkpoint, width=58)
-        field.grid(row=5, column=1, sticky='ew', padx=10)
+        self.combat_tab.columnconfigure(1, weight=1)
+
+        self.match_tab = ttk.Frame(self.notebook, padding=10)
+        self.notebook.add(self.match_tab, text='Full-match batch')
+        for row, (label, variable, values) in enumerate([
+            ('Players', self.match_players, ('2', '3', '4')),
+            ('Deck', self.match_deck, ('package', 'control')),
+            ('Policy', self.match_policy, POLICIES),
+            ('Seeds (rotations)', self.match_seeds, None),
+            ('New attempts per batch', self.match_limit, None),
+            ('Command limit', self.match_command_limit, None),
+        ]):
+            ttk.Label(self.match_tab, text=label).grid(row=row, column=0, sticky='w', pady=3)
+            field = ttk.Combobox(self.match_tab, textvariable=variable, values=values, state='readonly') if values else ttk.Entry(self.match_tab, textvariable=variable)
+            field.grid(row=row, column=1, sticky='ew', padx=10)
+            self.fields.append(field)
+        self.match_tab.columnconfigure(1, weight=1)
+
+        ckpt_frame = ttk.Frame(panel)
+        ckpt_frame.pack(fill='x')
+        ttk.Label(ckpt_frame, text='Checkpoint').grid(row=0, column=0, sticky='w')
+        field = ttk.Entry(ckpt_frame, textvariable=self.checkpoint, width=58)
+        field.grid(row=0, column=1, sticky='ew', padx=10)
         self.fields.append(field)
-        self.browse = ttk.Button(form, text='Choose…', command=self.choose)
-        self.browse.grid(row=5, column=2)
-        form.columnconfigure(1, weight=1)
+        self.browse = ttk.Button(ckpt_frame, text='Choose…', command=self.choose)
+        self.browse.grid(row=0, column=2)
+        ckpt_frame.columnconfigure(1, weight=1)
+
         buttons = ttk.Frame(panel)
-        buttons.pack(fill='x', pady=14)
+        buttons.pack(fill='x', pady=12)
         self.start_button = ttk.Button(buttons, text='Run / Resume', command=self.start)
         self.start_button.pack(side='left')
         self.pause = ttk.Button(buttons, text='Pause', command=lambda: self.stop('pause'), state='disabled')
@@ -83,12 +166,20 @@ class LabWindow:
         self.cancel.pack(side='left')
         self.open_button = ttk.Button(buttons, text='Open latest report', command=self.open_report, state='disabled')
         self.open_button.pack(side='right')
-        self.inspect_button = ttk.Button(panel, text='Inspect exported replays...', command=self.inspect_replays)
+        self.inspect_button = ttk.Button(panel, text='Inspect exported combat replays...', command=self.inspect_replays)
         self.inspect_button.pack(anchor='w', pady=(0, 8))
         ttk.Label(panel, textvariable=self.status, wraplength=730).pack(anchor='w')
-        self.log = tk.Text(panel, height=14, wrap='word', state='disabled')
+        self.log = tk.Text(panel, height=12, wrap='word', state='disabled')
         self.log.pack(fill='both', expand=True, pady=8)
         root.protocol('WM_DELETE_WINDOW', self.close)
+
+    def active_mode(self):
+        return 'matches' if self.notebook.index(self.notebook.select()) == 1 else 'combat'
+
+    def select_mode(self, mode):
+        if mode not in ('combat', 'matches'):
+            raise ValueError('Mode must be combat or matches')
+        self.notebook.select(1 if mode == 'matches' else 0)
 
     def choose(self):
         path = filedialog.asksaveasfilename(title='Choose existing checkpoint to resume, or name a new one',
@@ -100,31 +191,51 @@ class LabWindow:
     def start(self):
         if self.process:
             return
+        temp = None
+        log_file = None
         try:
             if not self.checkpoint.get().strip():
                 raise ValueError('Choose a checkpoint file first')
             checkpoint = Path(self.checkpoint.get()).expanduser().resolve()
-            self.temp = tempfile.TemporaryDirectory(prefix='crucible-control-')
-            self.control = Path(self.temp.name) / 'control.txt'
-            self.output = checkpoint.parent / 'reports' / uuid.uuid4().hex
-            command = batch_command(checkpoint, self.output, self.control,
-                                    self.experiment.get(), int(self.budget.get()), int(self.limit.get()), self.condition.get(), self.attack_mode.get())
-            self.log_path = Path(self.temp.name) / 'runner.log'
-            self.log_file = self.log_path.open('w', encoding='utf-8')
+            temp = tempfile.TemporaryDirectory(prefix='crucible-control-')
+            control = Path(temp.name) / 'control.txt'
+            output = checkpoint.parent / 'reports' / uuid.uuid4().hex
+            mode = self.active_mode()
+            if mode == 'matches':
+                command = match_batch_command(
+                    checkpoint, output, control,
+                    self.match_players.get(), self.match_deck.get(), self.match_policy.get(),
+                    self.match_seeds.get(), self.match_limit.get(), self.match_command_limit.get(),
+                )
+            else:
+                command = batch_command(
+                    checkpoint, output, control,
+                    self.experiment.get(), self.budget.get(), self.limit.get(),
+                    self.condition.get(), self.attack_mode.get(), self.workers.get(),
+                )
+            log_path = Path(temp.name) / 'runner.log'
+            log_file = log_path.open('w', encoding='utf-8')
             env = os.environ.copy()
-            env["CRUCIBLE_WORKER_LOG"] = str(self.log_path)
+            env["CRUCIBLE_WORKER_LOG"] = str(log_path)
             env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1]) + os.pathsep + env.get("PYTHONPATH", "")
-            self.process = subprocess.Popen(command, stdout=self.log_file, stderr=subprocess.STDOUT, env=env,
+            self.process = subprocess.Popen(command, stdout=log_file, stderr=subprocess.STDOUT, env=env,
                                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            self.temp = temp
+            self.control = control
+            self.output = output
+            self.log_path = log_path
+            self.log_file = log_file
         except (ValueError, OSError) as exc:
-            if hasattr(self, 'log_file'):
-                self.log_file.close()
-            if hasattr(self, 'temp'):
-                self.temp.cleanup()
+            if log_file is not None:
+                log_file.close()
+            if temp is not None:
+                temp.cleanup()
             messagebox.showerror('Cannot start experiment', str(exc))
             return
         for field in self.fields:
             field.configure(state='disabled')
+        inactive = 0 if self.active_mode() == 'matches' else 1
+        self.notebook.tab(inactive, state='disabled')
         self.start_button.configure(state='disabled')
         self.browse.configure(state='disabled')
         self.pause.configure(state='normal')
@@ -155,9 +266,18 @@ class LabWindow:
         summary_path = self.output / 'summary.json'
         try:
             progress = json.loads(summary_path.read_text(encoding='utf-8'))['progress']
-            self.status.set(f"{progress['run_status'].replace('_', ' ').capitalize()}: "
-                            f"{progress['completed_combats']}/{progress['requested_combats']} completed; "
-                            f"{progress['pending_combats']} pending; {progress['error_attempts']} recorded errors.")
+            status_label = progress['run_status'].replace('_', ' ').capitalize()
+            if 'requested_jobs' in progress:
+                self.status.set(
+                    f"{status_label}: {progress['saved_jobs']}/{progress['requested_jobs']} saved "
+                    f"({progress['completed_matches']} finished matches); "
+                    f"{progress['pending_jobs']} pending; {progress['error_attempts']} recorded errors."
+                )
+            else:
+                self.status.set(
+                    f"{status_label}: {progress['completed_combats']}/{progress['requested_combats']} completed; "
+                    f"{progress['pending_combats']} pending; {progress['error_attempts']} recorded errors."
+                )
         except (OSError, ValueError, KeyError):
             self.status.set(f'Runner stopped (exit {code}). See log for errors; saved jobs remain resumable.')
         report = self.output / 'report.html'
@@ -166,6 +286,8 @@ class LabWindow:
             self.open_button.configure(state='normal')
         for field in self.fields:
             field.configure(state='readonly' if isinstance(field, ttk.Combobox) else 'normal')
+        self.notebook.tab(0, state='normal')
+        self.notebook.tab(1, state='normal')
         self.start_button.configure(state='normal')
         self.browse.configure(state='normal')
         self.pause.configure(state='disabled')

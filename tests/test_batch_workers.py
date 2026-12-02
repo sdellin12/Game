@@ -137,6 +137,30 @@ class BatchWorkerTests(unittest.TestCase):
             self.assertEqual(st2["failed_jobs_pending_retry"], 0)
             self.assertEqual(st2["error_attempts"], 1)
 
+    def test_cli_batch_workers_flag_and_rejection(self):
+        from crucible_sim.cli import main as cli_main, verify
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ckpt = root / "cli_workers.sqlite"
+            out = root / "report"
+            rc = cli_main([
+                "batch", "--experiment", "groups", "--budget", "1",
+                "--limit", "4", "--workers", "2",
+                "--checkpoint", str(ckpt), "--output", str(out),
+            ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(verify(out), 4)
+
+            bad_out = root / "bad_report"
+            bad_rc = cli_main([
+                "batch", "--experiment", "groups", "--budget", "1",
+                "--limit", "2", "--workers", "0",
+                "--checkpoint", str(root / "bad.sqlite"), "--output", str(bad_out),
+            ])
+            self.assertEqual(bad_rc, 2)
+            self.assertFalse(bad_out.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

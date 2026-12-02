@@ -98,3 +98,37 @@ class DesktopControlTests(unittest.TestCase):
                 self.assertIn('mixed board variant', records[0]['input']['name'])
             finally:
                 root.destroy()
+
+    def test_desktop_combat_workers_and_full_match_tab_run_and_resume(self):
+        from crucible_sim.match_batch import verify_match_export
+        with tempfile.TemporaryDirectory() as directory:
+            root = tk.Tk(); root.withdraw()
+            window = LabWindow(root)
+            try:
+                # 1. Combat tab with workers=2
+                window.checkpoint.set(str(Path(directory) / 'combat.sqlite'))
+                window.experiment.set('groups'); window.budget.set('1')
+                window.limit.set('2'); window.workers.set('2')
+                window.start(); self.wait(root, window)
+                self.assertTrue(window.report.is_file())
+                self.assertIn('2/18 completed', window.status.get())
+
+                # 2. Switch to Full-match batch tab, run 1 of 2 jobs, then resume to 2/2
+                window.select_mode('matches')
+                self.assertEqual(window.active_mode(), 'matches')
+                window.checkpoint.set(str(Path(directory) / 'matches.sqlite'))
+                window.match_players.set('2'); window.match_deck.set('package')
+                window.match_policy.set('baseline'); window.match_seeds.set('1')
+                window.match_limit.set('1'); window.match_command_limit.set('4000')
+                window.start(); self.wait(root, window)
+                self.assertTrue(window.report.is_file())
+                self.assertIn('1/2 saved', window.status.get())
+                self.assertEqual(verify_match_export(window.report.parent), 1)
+
+                window.start(); self.wait(root, window)
+                self.assertIn('2/2 saved', window.status.get())
+                self.assertEqual(verify_match_export(window.report.parent), 2)
+                self.assertEqual(str(window.notebook.tab(0, 'state')), 'normal')
+                self.assertEqual(str(window.notebook.tab(1, 'state')), 'normal')
+            finally:
+                root.destroy()
