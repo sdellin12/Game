@@ -140,6 +140,110 @@ class RealMatchBatchTests(unittest.TestCase):
             changed_fp = match_runtime_fingerprint()
         self.assertNotEqual(base_fp, changed_fp)
 
+    def test_invalid_workers_rejected_and_windows_boundary_caps_safely(self):
+        jobs = build_match_jobs(players=2, seeds=["w0"], deck="control", policy="baseline", command_limit=40)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for bad in (0, -1, True, "2"):
+                ckpt = root / f"bad-{bad}.sqlite"
+                with self.assertRaises(CombatError):
+                    run_match_batch(ckpt, jobs, limit=2, workers=bad)
+                self.assertFalse(ckpt.exists())
+
+            cap_ckpt = root / "cap62.sqlite"
+            records = run_match_batch(cap_ckpt, jobs, limit=1, workers=62)
+            self.assertEqual(len(records), 1)
+            self.assertEqual(match_checkpoint_status(cap_ckpt)["saved_jobs"], 1)
+
+    def test_parallel_workers_byte_identical_both_resume_directions_and_controls(self):
+        jobs = build_match_jobs(players=2, seeds=["p0", "p1"], deck="control", policy="baseline", command_limit=40)
+
+        def raw_rows(path: Path) -> list[tuple[int, str]]:
+            with closing(sqlite3.connect(path)) as db:
+                return list(db.execute("SELECT ordinal, record FROM results ORDER BY ordinal"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            seq_ckpt = root / "seq.sqlite"
+            par_ckpt = root / "par.sqlite"
+            one_to_two = root / "one_to_two.sqlite"
+            two_to_one = root / "two_to_one.sqlite"
+
+            run_match_batch(seq_ckpt, jobs, limit=4, workers=1)
+            run_match_batch(par_ckpt, jobs, limit=4, workers=2)
+            seq_rows = raw_rows(seq_ckpt)
+            self.assertEqual(raw_rows(par_ckpt), seq_rows)
+
+            # 1 -> 2 resume
+            self.assertEqual(len(run_match_batch(one_to_two, jobs, limit=1, workers=1)), 1)
+            run_match_batch(one_to_two, jobs, limit=4, workers=2)
+            self.assertEqual(raw_rows(one_to_two), seq_rows)
+
+            # 2 -> 1 resume
+            self.assertEqual(len(run_match_batch(two_to_one, jobs, limit=2, workers=2)), 2)
+            run_match_batch(two_to_one, jobs, limit=4, workers=1)
+            self.assertEqual(raw_rows(two_to_one), seq_rows)
+
+            # Parallel pause and cancel controls
+            for req, expected_status in (("pause", "paused"), ("cancel", "cancelled")):
+                ctrl_ckpt = root / f"{req}.sqlite"
+                calls = 0
+
+                def trigger():
+                    nonlocal calls
+                    calls += 1
+                    return None if calls == 1 else req
+
+                events = []
+                part = run_match_batch(
+                    ctrl_ckpt, jobs, limit=4, workers=2, control=trigger, progress=events.append,
+                )
+                self.assertEqual(len(part), 2)
+                self.assertEqual(events[-1]["status"], expected_status)
+                full = run_match_batch(ctrl_ckpt, jobs, limit=4, workers=2)
+                self.assertEqual(len(full), 4)
+                self.assertEqual(raw_rows(ctrl_ckpt), seq_rows)
+
+    def test_parallel_worker_crash_preserves_siblings_and_retries_on_resume(self):
+        from concurrent.futures import Future
+        from concurrent.futures.process import BrokenProcessPool
+        from crucible_sim.match_batch import _execute_match_job
+
+        jobs = build_match_jobs(players=2, seeds=["c0", "c1"], deck="control", policy="baseline", command_limit=40)
+        with tempfile.TemporaryDirectory() as tmp:
+            ckpt = Path(tmp) / "crash.sqlite"
+
+            class FlakyPool:
+                def __init__(self, max_workers):
+                    self.calls = 0
+
+                def submit(self, fn, job, fp):
+                    idx = self.calls
+                    self.calls += 1
+                    fut = Future()
+                    if idx == 1:
+                        fut.set_exception(BrokenProcessPool("simulated worker crash"))
+                    else:
+                        fut.set_result(_execute_match_job(job, fp))
+                    return fut
+
+                def shutdown(self, wait=True, cancel_futures=False):
+                    pass
+
+            with patch("crucible_sim.match_batch.ProcessPoolExecutor", FlakyPool):
+                first = run_match_batch(ckpt, jobs, limit=2, workers=2)
+            self.assertEqual(len(first), 1)
+            st1 = match_checkpoint_status(ckpt)
+            self.assertEqual(st1["error_attempts"], 1)
+            self.assertEqual(st1["failed_jobs_pending_retry"], 1)
+
+            resumed = run_match_batch(ckpt, jobs, limit=4, workers=2)
+            self.assertEqual(len(resumed), 4)
+            st2 = match_checkpoint_status(ckpt)
+            self.assertEqual(st2["saved_jobs"], 4)
+            self.assertEqual(st2["failed_jobs_pending_retry"], 0)
+            self.assertEqual(st2["error_attempts"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()
