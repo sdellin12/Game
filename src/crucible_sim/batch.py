@@ -1,6 +1,9 @@
-"""Bounded sequential jobs with atomic, version-pinned checkpoints."""
+"""Bounded jobs with atomic, version-pinned checkpoints and optional process workers."""
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import closing
 import json
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -8,10 +11,46 @@ from pathlib import Path
 from crucible_core import CombatError
 from .cli import canonical, digest, engine_hash, matrix_scenarios, profiles, run_scenario
 
+_MAX_WINDOWS_WORKERS = 61
 
-def run_batch(path: Path, limit: int = 100, *, scenarios=None, progress=None, control=None) -> list[dict]:
+
+def _platform_max_workers() -> int:
+    if os.name == "nt":
+        return _MAX_WINDOWS_WORKERS
+    return max(1, (os.cpu_count() or 1) * 4)
+
+
+def _execute_scenario(scenario: dict) -> tuple[str, str | None, str | None]:
+    """Top-level picklable worker for Windows spawn ProcessPoolExecutor."""
+    try:
+        return "completed", canonical(run_scenario(scenario)), None
+    except Exception as exc:
+        return "error", None, f"{type(exc).__name__}: {exc}"
+
+
+def _commit_attempt(db: sqlite3.Connection, ordinal: int, status: str, record: str | None, error: str | None) -> None:
+    if status == "completed" and record is not None:
+        db.execute("INSERT INTO results VALUES (?, ?)", (ordinal, record))
+    db.execute(
+        "INSERT INTO attempts (ordinal, status, error, recorded_at) VALUES (?, ?, ?, ?)",
+        (ordinal, status, error, datetime.now(timezone.utc).isoformat()),
+    )
+    db.commit()  # Result and attempt commit together.
+
+
+def run_batch(
+    path: Path,
+    limit: int = 100,
+    *,
+    scenarios=None,
+    progress=None,
+    control=None,
+    workers: int = 1,
+) -> list[dict]:
     if type(limit) is not int or limit < 1:
         raise CombatError("limit must be a positive integer")
+    if type(workers) is not int or workers < 1:
+        raise CombatError("workers must be a positive integer")
     path.parent.mkdir(parents=True, exist_ok=True)
     inputs = list(matrix_scenarios() if scenarios is None else scenarios)
     pin = canonical({"schema": 1, "engine": engine_hash(),
@@ -33,36 +72,77 @@ def run_batch(path: Path, limit: int = 100, *, scenarios=None, progress=None, co
                 raise CombatError("checkpoint replay divergence")
         db.execute("CREATE TABLE IF NOT EXISTS attempts (id INTEGER PRIMARY KEY, ordinal INTEGER NOT NULL, status TEXT NOT NULL, error TEXT, recorded_at TEXT NOT NULL)")
         db.commit()
+
+        pending = [(ordinal, scenario) for ordinal, scenario in enumerate(inputs) if ordinal not in saved]
         completed = 0
-        for ordinal, scenario in enumerate(inputs):
-            if ordinal in saved:
-                continue
-            request = control() if control else None
-            if request not in (None, "pause", "cancel"):
-                raise CombatError("control must return None, pause or cancel")
-            if request:
+        effective_workers = min(workers, len(pending), limit, _platform_max_workers()) if pending else 1
+
+        if effective_workers <= 1:
+            for ordinal, scenario in pending:
+                request = control() if control else None
+                if request not in (None, "pause", "cancel"):
+                    raise CombatError("control must return None, pause or cancel")
+                if request:
+                    if progress:
+                        progress({"status": "paused" if request == "pause" else "cancelled",
+                                  "attempted_this_batch": completed})
+                    break
+                status, record, error = _execute_scenario(scenario)
+                _commit_attempt(db, ordinal, status, record, error)
+                completed += 1
                 if progress:
-                    progress({"status": "paused" if request == "pause" else "cancelled",
+                    progress({"ordinal": ordinal, "status": status, "error": error,
                               "attempted_this_batch": completed})
-                break
-            error = None
+                if completed >= limit:
+                    break
+        else:
+            idx = 0
+            pool = ProcessPoolExecutor(max_workers=effective_workers)
             try:
-                record = canonical(run_scenario(scenario))
-                status = "completed"
-            except Exception as exc:
-                status = "error"
-                error = f"{type(exc).__name__}: {exc}"
-            if status == "completed":
-                db.execute("INSERT INTO results VALUES (?, ?)", (ordinal, record))
-            db.execute("INSERT INTO attempts (ordinal, status, error, recorded_at) VALUES (?, ?, ?, ?)",
-                       (ordinal, status, error, datetime.now(timezone.utc).isoformat()))
-            db.commit()  # Result and attempt commit together.
-            completed += 1
-            if progress:
-                progress({"ordinal": ordinal, "status": status, "error": error,
-                          "attempted_this_batch": completed})
-            if completed >= limit:
-                break
+                while idx < len(pending) and completed < limit:
+                    request = control() if control else None
+                    if request not in (None, "pause", "cancel"):
+                        raise CombatError("control must return None, pause or cancel")
+                    if request:
+                        if progress:
+                            progress({"status": "paused" if request == "pause" else "cancelled",
+                                      "attempted_this_batch": completed})
+                        break
+                    chunk_size = min(effective_workers, limit - completed, len(pending) - idx)
+                    chunk = pending[idx : idx + chunk_size]
+                    idx += chunk_size
+                    futures = []
+                    pool_broken = False
+                    for ordinal, scenario in chunk:
+                        if pool_broken:
+                            futures.append((ordinal, None, "BrokenProcessPool: worker pool terminated"))
+                            continue
+                        try:
+                            futures.append((ordinal, pool.submit(_execute_scenario, scenario), None))
+                        except Exception as exc:
+                            pool_broken = True
+                            futures.append((ordinal, None, f"{type(exc).__name__}: {exc}"))
+                    for ordinal, fut, submit_err in futures:
+                        if submit_err is not None:
+                            status, record, error = "error", None, submit_err
+                        else:
+                            try:
+                                status, record, error = fut.result()
+                            except Exception as exc:
+                                if isinstance(exc, BrokenProcessPool):
+                                    pool_broken = True
+                                status, record, error = "error", None, f"{type(exc).__name__}: {exc}"
+                        _commit_attempt(db, ordinal, status, record, error)
+                        completed += 1
+                        if progress:
+                            progress({"ordinal": ordinal, "status": status, "error": error,
+                                      "attempted_this_batch": completed})
+                    if pool_broken and idx < len(pending) and completed < limit:
+                        pool.shutdown(wait=False, cancel_futures=True)
+                        pool = ProcessPoolExecutor(max_workers=effective_workers)
+            finally:
+                pool.shutdown(wait=True)
+
         return [json.loads(row[0]) for row in db.execute(
             "SELECT record FROM results ORDER BY ordinal")]
 
