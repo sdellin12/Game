@@ -120,6 +120,7 @@ class DesktopControlTests(unittest.TestCase):
                 window.match_players.set('2'); window.match_deck.set('package')
                 window.match_policy.set('baseline'); window.match_seeds.set('1')
                 window.match_limit.set('1'); window.match_command_limit.set('4000')
+                window.match_workers.set('2')
                 window.start(); self.wait(root, window)
                 self.assertTrue(window.report.is_file())
                 self.assertIn('1/2 saved', window.status.get())

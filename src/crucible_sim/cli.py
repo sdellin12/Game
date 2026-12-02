@@ -279,6 +279,7 @@ def main(argv: list[str] | None = None) -> int:
     matches.add_argument("--checkpoint", type=Path, required=True)
     matches.add_argument("--control-file", type=Path, help="optional UTF-8 file containing pause or cancel")
     matches.add_argument("--limit", type=int, default=100)
+    matches.add_argument("--workers", type=int, default=1, help="worker processes for match execution (1 = single-process)")
     matches.add_argument("--output", type=Path, required=True)
     replay = sub.add_parser("verify", help="replay every exported encounter or match and check hashes")
     replay.add_argument("directory", type=Path)
@@ -327,7 +328,7 @@ def main(argv: list[str] | None = None) -> int:
                     return value or None
                 records = run_match_batch(
                     args.checkpoint, jobs, limit=args.limit,
-                    progress=show_match_progress, control=match_control,
+                    progress=show_match_progress, control=match_control, workers=args.workers,
                 )
                 progress = match_checkpoint_status(args.checkpoint)
                 progress.update(
