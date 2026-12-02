@@ -54,7 +54,10 @@ def run_match(
         spec = legal_decisions(state, seat)
         cmd, next_rng = policies[seat](obs, spec, policy_rngs[seat])
         policy_rngs[seat] = next_rng
-        state = submit(state, cmd).state
+        next_state = submit(state, cmd).state
+        if next_state.turn_number > turn_limit:
+            break
+        state = next_state
         commands.append(cmd)
 
     if state.outcome is not None:

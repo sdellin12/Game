@@ -136,6 +136,56 @@ class DeckAndPolicyTests(unittest.TestCase):
             cmd_mut, _ = policy_fn(observe(mutated_main, seat), legal_decisions(mutated_main, seat), 888)
             self.assertEqual(cmd_orig, cmd_mut, f"policy {name} leaked hidden info in MAIN1")
 
+    def test_turn_limit_enforced_before_next_turn_failed_draw(self):
+        from crucible_core import CardDef, DeckSpec
+        wall = CardDef("wall", cost=1, attack=0, max_health=2)
+        deck = DeckSpec("walls", (wall,) * 40, allow_repeats=True)
+        res = run_match((deck, deck), ("defensive-value", "defensive-value"), seed=0, turn_limit=71)
+        self.assertEqual(res.outcome_status, "draw")
+        self.assertIsNone(res.winner_seat)
+        self.assertEqual(res.reason, "turn-limit")
+        self.assertEqual(res.turn_number, 71)
+        verify_match_replay(res.replay)
+
+    def test_policies_account_for_breakthrough_overflow_when_preventing_lethal(self):
+        from crucible_core import (
+            AttackDeclaration, BattlefieldCreature, CardDef, Creature,
+            DeclareAttacks, DeckSpec, PassPhase, SubmitRedraw,
+        )
+        bt = CardDef("bt", cost=3, attack=5, max_health=10, keywords=("breakthrough",))
+        big = CardDef("big", cost=3, attack=4, max_health=10)
+        chump = CardDef("chump", cost=1, attack=1, max_health=1)
+        d0 = DeckSpec("d0", (bt,) * 20 + (big,) * 20, allow_repeats=True)
+        d1 = DeckSpec("d1", (chump,) * 40, allow_repeats=True)
+        s = create_match((d0, d1), seed=3)
+        s = submit(s, SubmitRedraw(0, ())).state
+        s = submit(s, SubmitRedraw(1, ())).state
+        atk_seat = s.active_seat
+        def_seat = 1 - atk_seat
+        atk_pid = s.players[atk_seat].player_id
+        def_pid = s.players[def_seat].player_id
+
+        bf = (
+            BattlefieldCreature(Creature("a-bt", atk_pid, 5, 10, 10, keywords=("breakthrough",)), "bt", atk_seat),
+            BattlefieldCreature(Creature("a-big", atk_pid, 4, 10, 10), "big", atk_seat),
+            BattlefieldCreature(Creature("b-1", def_pid, 1, 1, 1), "chump", def_seat),
+            BattlefieldCreature(Creature("b-2", def_pid, 1, 1, 1), "chump", def_seat),
+        )
+        players = (
+            replace(s.players[0], health=5 if def_seat == 0 else 30),
+            replace(s.players[1], health=5 if def_seat == 1 else 30),
+        )
+        s = replace(s, battlefield=bf, players=players)
+        s = submit(s, PassPhase(atk_seat)).state
+        s = submit(s, DeclareAttacks(atk_seat, (AttackDeclaration("a-bt"), AttackDeclaration("a-big")))).state
+        self.assertEqual(s.phase, "COMBAT_BLOCK")
+
+        for name in ("greedy-tempo", "defensive-value"):
+            cmd, _ = get_policy(name)(observe(s, def_seat), legal_decisions(s, def_seat), 42)
+            res = submit(s, cmd).state
+            self.assertEqual(res.players[def_seat].health, 1, f"{name} failed to survive Breakthrough lethal")
+            self.assertIsNone(res.outcome, f"{name} died to Breakthrough lethal")
+
 
 if __name__ == "__main__":
     unittest.main()

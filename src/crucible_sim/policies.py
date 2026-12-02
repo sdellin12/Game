@@ -34,6 +34,15 @@ def _effective_damage_to_blocker(raw: int, exhausted: bool) -> int:
     return (3 * raw + 1) // 2 if exhausted else raw
 
 
+def _damage_prevented_by_block(attacker, blocker) -> int:
+    """Player damage prevented when blocker is assigned to attacker (accounting for Breakthrough)."""
+    if "breakthrough" not in attacker.keywords:
+        return attacker.attack
+    needed = blocker.health + sum(s.amount for s in blocker.shields)
+    lethal_raw = (2 * (needed - 1)) // 3 + 1 if blocker.exhausted else needed
+    return min(attacker.attack, lethal_raw)
+
+
 def _bf_map(obs: PlayerObservation):
     return {bc.creature.instance_id: bc.creature for bc in obs.battlefield}
 
@@ -185,16 +194,21 @@ def greedy_tempo_policy(
                 if b.attack >= a.health and (dmg_taken < b.health or a.attack >= b.attack):
                     chosen_aid = aid
                     break
-            # Otherwise block biggest unblocked attacker if facing lethal.
+            # Otherwise block the unblocked attacker that prevents the most player damage if facing lethal.
             if chosen_aid is None and unblocked_damage >= my_hp:
-                for aid in candidates:
-                    if aid not in used_attackers and by_id[aid].attack > 0:
-                        chosen_aid = aid
-                        break
+                lethal_candidates = [
+                    aid for aid in candidates
+                    if aid not in used_attackers and _damage_prevented_by_block(by_id[aid], b) > 0
+                ]
+                if lethal_candidates:
+                    chosen_aid = max(
+                        lethal_candidates,
+                        key=lambda aid: (_damage_prevented_by_block(by_id[aid], b), by_id[aid].attack, aid),
+                    )
             if chosen_aid is not None:
                 blocks.append((opt.blocker_id, chosen_aid))
                 used_attackers.add(chosen_aid)
-                unblocked_damage -= by_id[chosen_aid].attack
+                unblocked_damage -= _damage_prevented_by_block(by_id[chosen_aid], b)
 
         ch_orders = tuple(
             (tid, tuple(sorted(chs, key=lambda cid: (by_id[cid].health, -by_id[cid].attack, cid))))
@@ -337,7 +351,7 @@ def defensive_value_policy(
             if chosen_aid is not None:
                 blocks.append((opt.blocker_id, chosen_aid))
                 used_attackers.add(chosen_aid)
-                unblocked_damage -= by_id[chosen_aid].attack
+                unblocked_damage -= _damage_prevented_by_block(by_id[chosen_aid], b)
 
         ch_orders = tuple(
             (tid, tuple(sorted(chs, key=lambda cid: (-by_id[cid].attack, by_id[cid].health, cid))))
