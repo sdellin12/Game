@@ -23,10 +23,11 @@ Open `lab-runs/first-matrix/report.html` in a browser. It is a local standalone
 report, not a running web app. No internet connection is needed. Choose a new
 output name each time; existing results are not overwritten.
 
-Verify every exported result by recomputing its pinned input:
+Verify every exported result by replaying its pinned input. Use `--workers N`
+to verify matches in parallel (the default is one worker):
 
 ```powershell
-py -3 run_lab.py verify lab-runs/first-matrix
+py -3 run_lab.py verify lab-runs/first-matrix --workers 8
 ```
 
 Resolve the worked 8-attack Breakthrough example:
@@ -160,8 +161,8 @@ selected player count, deck and policy. A seed rotation runs one match per seat;
 matches. The SQLite checkpoint supports pause, resume and report verification.
 
 ```powershell
-py -3 run_lab.py matches --players 2 --deck package --policy baseline --seeds 2 --checkpoint lab-runs/matches.sqlite --limit 100 --output lab-runs/matches-1
-py -3 run_lab.py verify lab-runs/matches-1
+py -3 run_lab.py matches --players 2 --deck package --policy baseline --seeds 2 --workers 8 --checkpoint lab-runs/matches.sqlite --limit 100 --output lab-runs/matches-1
+py -3 run_lab.py verify lab-runs/matches-1 --workers 8
 ```
 
 Use the same checkpoint and settings, with a new output directory, to resume.
@@ -170,9 +171,11 @@ reports summarize games and are not interchangeable with combat encounter
 reports. On checkpoint or settings mismatch, the runner rejects resume instead
 of mixing incompatible results.
 
-Use `--workers N` on either `batch` (combat experiments) or `matches`
-(full-match simulations). The default is 1; values must be positive. The Desktop
-Lab exposes the same setting in both the Combat batch and Full-match batch tabs.
+Use `--workers N` on `batch` (combat experiments), `matches` (full-match
+simulations), and `verify` (report replay). The default is 1; values must be
+positive. The Desktop Lab exposes the setting in both batch tabs. The verified
+216-match seat-targeting study and its limits are documented in
+[the study report](studies/SEAT_TARGETING_216_2026-12-03.md).
 
 
 ## Batch progress and failures

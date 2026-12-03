@@ -1,20 +1,20 @@
 # The Crucible - Resume Here
-Updated: 2026-12-02
+Updated: 2026-12-03
 
 ## Current checkpoint
-- Main checkpoint: `dd9d0e4`; PRs #24, #26, #27, #30 and #31 are merged.
+- Main checkpoint: `3a60e27`; PRs #36 and #37 are merged with prior Lab/Desktop work.
 - Combat Lab: deterministic combat batches, positive `--workers`, resumable real-engine full-match batches, report verification, replay inspector, and Desktop Combat/Full-match tabs.
-- Full-match CLI: `run_lab.py matches`; `--workers` is available on both `batch` and `matches`, and in both Desktop tabs.
-- Verification on `7929c0d`: **511 tests passed**; docs audit **0 errors** (75 documents, 105 Python sources). PR #30 targeted suite: **23 passed**; PR #31 docs suite: **2 passed**; updated-main full suite not rerun.
+- Full-match CLI: `run_lab.py matches`; `--workers` is available on `batch`, `matches`, and `verify`, and in both Desktop tabs.
+- Post-merge verification: **519 tests passed**; current docs audit **0 errors** (76 documents, 105 Python sources).
 - Match UI guide/focus flow: see `MATCH_UI_FLOW.md`.
 - Card Studio: versioned tooling, fail-closed profiles, candidate backups, provenance and framing controls; live visual pilot remains unverified (`CARD_STUDIO_REVIEW.md`).
 - Card templates: standard and full-art v1 complete; sources/fixtures are in `design/cards/`.
 - Launch local game harness: `python run_play.py` from repository root.
 - `coverage.py v14`; default pack v9 / opt-in package v1; save schema v6 / compatibility 1.
-- Full-match tools exist; representative production balance coverage remains to be established.
+- 216-match seat-rotated study: see `studies/SEAT_TARGETING_216_2026-12-03.md`; four-player seat bias remains under investigation.
 
 ## Next implementation
-- Run a small reproducible full-match batch through Desktop Lab and verify its exported report before scaling balance experiments.
+- Investigate the remaining 3p/4p seat-order bias before drawing balance conclusions; the current six-seed study is diagnostic only.
 - For card art, validate one controlled live ComfyUI generation and framing review before any missing-art batch.
 - Budgeted policy fixes both known losses; fresh case wins 6/18 vs baseline 4/18 with one regression; live bots stay baseline.
 - Household playtesting is deferred until the app takes shape; see `FAMILY_PLAYTEST.md`.
