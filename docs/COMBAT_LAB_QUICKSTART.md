@@ -175,8 +175,9 @@ of mixing incompatible results.
 Use `--workers N` on `batch` (combat experiments), `matches` (full-match
 simulations), and `verify` (report replay). The default is 1; values must be
 positive. The Desktop Lab exposes the setting in both batch tabs. The verified
-216-match seat-targeting study and its limits are documented in
-[the study report](studies/SEAT_TARGETING_216_2026-12-03.md).
+216-match seat-targeting studies and their limits are documented in
+[the post-PR #46 study report](studies/SEAT_TARGETING_216_POST_PR46_2026-12-03.md)
+(superseding [the prior `3a60e27` baseline study](studies/SEAT_TARGETING_216_2026-12-03.md)).
 
 
 ## Batch progress and failures
