@@ -33,9 +33,11 @@ def load_replays(directory, *, workers=1):
 
 
 def _match_outcome_label(result):
-    outcome = result.get('result')
-    if outcome is None:
+    if not isinstance(result, dict):
         return 'incomplete'
+    outcome = result.get('result')
+    if not isinstance(outcome, dict):
+        return 'incomplete' if outcome is None else str(outcome)
     if outcome.get('kind') == 'draw':
         return 'draw'
     winner = outcome.get('winner')
@@ -45,7 +47,7 @@ def _match_outcome_label(result):
 def replay_label(record):
     if is_match_record(record):
         job = record['job']
-        outcome = _match_outcome_label(record['result'])
+        outcome = _match_outcome_label(record.get('result'))
         return f"{job['players']}p {job['deck']} ({job['policy']}) | {job['seed']} {job['seat']} -> {outcome}"
     return record['input'].get('name', record['job_id'])
 
@@ -53,7 +55,8 @@ def replay_label(record):
 def replay_search_text(record):
     if is_match_record(record):
         job = record['job']
-        res = record['result']
+        res = record.get('result') if isinstance(record.get('result'), dict) else {}
+        status = res.get('status', 'incomplete' if not res else '')
         parts = [
             replay_label(record),
             str(record.get('job_id', '')),
@@ -61,7 +64,7 @@ def replay_search_text(record):
             str(job.get('seat', '')),
             str(job.get('deck', '')),
             str(job.get('policy', '')),
-            str(res.get('status', '')),
+            str(status),
             str(res.get('starting_seat', '')),
         ]
         return ' '.join(parts)
@@ -70,8 +73,10 @@ def replay_search_text(record):
 
 def _match_replay_text(record):
     job = record['job']
-    res = record['result']
-    outcome = _match_outcome_label(res)
+    raw_res = record.get('result')
+    res = raw_res if isinstance(raw_res, dict) else {}
+    outcome = _match_outcome_label(raw_res)
+    status = res.get('status', 'incomplete' if not res else 'unknown')
     elim = res.get('eliminated_at_global_turn')
     elim_str = f"turn {elim}" if elim is not None else 'not eliminated'
     lines = [
@@ -84,7 +89,7 @@ def _match_replay_text(record):
         f"Deck: {job['deck']} | Policy: {job['policy']} | Command limit: {job['command_limit']}",
         '',
         'OUTCOME',
-        f"Status: {res.get('status', 'unknown')} | Result: {outcome}",
+        f"Status: {status} | Result: {outcome}",
         f"Starting seat: {res.get('starting_seat', 'unknown')} | Global turns: {res.get('global_turns', 0)} | Commands: {res.get('commands', 0)}",
         f"Experimental seat elimination: {elim_str} | Experimental own starts: {res.get('experimental_own_starts', 0)}",
         '',
@@ -101,7 +106,7 @@ def _match_replay_text(record):
         ),
         '',
         'PROVENANCE',
-        f"Result hash: {record['result_hash']}",
+        f"Result hash: {record.get('result_hash', 'n/a')}",
         f"Content hash: {res.get('content_hash', 'n/a')}",
         f"Deck hash: {res.get('deck_hash', 'n/a')}",
     ]

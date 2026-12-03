@@ -90,6 +90,47 @@ class ReplayTests(unittest.TestCase):
             with self.assertRaises(CombatError):
                 load_replays(output, workers=1)
 
+    def test_full_match_top_level_none_result_supported(self):
+        base_job = {
+            'players': 3,
+            'seed': 'match-incomplete',
+            'seat': 'P2',
+            'deck': 'package',
+            'policy': 'budgeted',
+            'command_limit': 4000,
+        }
+        none_record = {
+            'job_id': 'job-none-result',
+            'job': base_job,
+            'result': None,
+            'result_hash': 'hash-none',
+        }
+        missing_record = {
+            'job_id': 'job-missing-result',
+            'job': base_job,
+        }
+        for record in (none_record, missing_record):
+            self.assertTrue(is_match_record(record))
+            label = replay_label(record)
+            self.assertEqual(label, '3p package (budgeted) | match-incomplete P2 -> incomplete')
+            search = replay_search_text(record)
+            self.assertIn(record['job_id'], search)
+            self.assertIn('incomplete', search)
+            text = replay_text(record)
+            self.assertIn('Status: incomplete | Result: incomplete', text)
+            self.assertIn(record['job_id'], text)
+        root = tk.Tk(); root.withdraw()
+        try:
+            window = ReplayWindow(root, [none_record, missing_record])
+            root.update()
+            self.assertEqual(window.visible, [0, 1])
+            self.assertIn('Status: incomplete | Result: incomplete', window.detail.get('1.0', 'end'))
+            window.query.set('job-missing-result')
+            self.assertEqual(window.visible, [1])
+            self.assertIn('Result hash: n/a', window.detail.get('1.0', 'end'))
+        finally:
+            root.destroy()
+
     def test_filter_selection_and_empty_results(self):
         records = [run_scenario(s) for s in list(group_scenarios(1))[:2]]
         root = tk.Tk(); root.withdraw()
