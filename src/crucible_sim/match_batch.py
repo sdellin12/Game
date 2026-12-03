@@ -471,30 +471,65 @@ def export_match_report(
     (output / "report.html").write_text(document, encoding="utf-8")
 
 
-def verify_match_export(directory: Path) -> int:
+def verify_match_export(directory: Path, *, workers: int = 1) -> int:
     """Re-execute every exported match via evaluate_game and reject any canonical mismatch."""
+    if type(workers) is not int or workers < 1:
+        raise CombatError("workers must be a positive integer")
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     if manifest.get("kind") != "matches":
         raise CombatError("export is not a match batch")
     fp = match_runtime_fingerprint()
     if manifest.get("runtime_fingerprint") != fp:
         raise CombatError("runtime version differs; replay with the recorded revision")
-    count = 0
+
+    entries: list[tuple[int, str, dict]] = []
     seen_ids: set[str] = set()
     with (directory / "results.jsonl").open(encoding="utf-8") as fh:
         for line in fh:
             raw_line = line.rstrip("\r\n")
             if not raw_line:
                 continue
+            record_num = len(entries) + 1
             r = json.loads(raw_line)
-            try:
-                actual = run_match_job(r["job"], fp=fp)
-            except (KeyError, TypeError, ValueError) as exc:
-                raise CombatError(f"invalid match job at record {count + 1}: {exc}") from exc
-            if raw_line != canonical(actual) or r["job_id"] in seen_ids:
-                raise CombatError(f"match replay divergence/duplicate at record {count + 1}")
-            seen_ids.add(r["job_id"])
-            count += 1
-    if count != manifest["record_count"]:
+            if not isinstance(r, dict) or "job" not in r or "job_id" not in r:
+                raise CombatError(f"invalid match job at record {record_num}")
+            job_id = r["job_id"]
+            if not isinstance(job_id, str) or job_id in seen_ids:
+                raise CombatError(f"match replay divergence/duplicate at record {record_num}")
+            seen_ids.add(job_id)
+            entries.append((record_num, raw_line, r["job"]))
+
+    if len(entries) != manifest["record_count"]:
         raise CombatError("match record count mismatch")
-    return count
+
+    effective_workers = min(workers, len(entries), _platform_max_workers()) if entries else 1
+    if effective_workers <= 1:
+        for record_num, raw_line, job in entries:
+            try:
+                actual_raw = canonical(run_match_job(job, fp=fp))
+            except (KeyError, TypeError, ValueError) as exc:
+                raise CombatError(f"invalid match job at record {record_num}: {exc}") from exc
+            if raw_line != actual_raw:
+                raise CombatError(f"match replay divergence/duplicate at record {record_num}")
+    else:
+        pool = ProcessPoolExecutor(max_workers=effective_workers)
+        try:
+            futures = []
+            for record_num, raw_line, job in entries:
+                try:
+                    futures.append((record_num, raw_line, pool.submit(_execute_match_job, job, fp)))
+                except Exception as exc:
+                    raise CombatError(f"match verification worker failed at record {record_num}: {exc}") from exc
+            for record_num, raw_line, fut in futures:
+                try:
+                    status, actual_raw, err = fut.result()
+                except Exception as exc:
+                    raise CombatError(f"match verification worker failed at record {record_num}: {exc}") from exc
+                if status != "completed" or actual_raw is None:
+                    raise CombatError(f"invalid match job at record {record_num}: {err}")
+                if raw_line != actual_raw:
+                    raise CombatError(f"match replay divergence/duplicate at record {record_num}")
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
+
+    return len(entries)

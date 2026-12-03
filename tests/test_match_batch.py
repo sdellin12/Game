@@ -295,6 +295,96 @@ class RealMatchBatchTests(unittest.TestCase):
             self.assertEqual(bad_rc, 2)
             self.assertFalse(bad_out.exists())
 
+    def test_parallel_verify_workers_tamper_cap_and_crash_rejection(self):
+        from concurrent.futures import Future
+        from concurrent.futures.process import BrokenProcessPool
+        from crucible_sim.cli import verify as combat_verify
+        from crucible_sim.match_batch import _execute_match_job, export_match_report
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ckpt = root / "verify_par.sqlite"
+            out = root / "report"
+            rc = cli_main([
+                "matches", "--players", "2", "--deck", "control", "--policy", "baseline",
+                "--seeds", "2", "--command-limit", "40", "--workers", "2",
+                "--checkpoint", str(ckpt), "--output", str(out),
+            ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(verify_match_export(out, workers=2), 4)
+            self.assertEqual(cli_main(["verify", str(out), "--workers", "2"]), 0)
+
+            # Invalid workers rejected in API and CLI (both match and combat verify)
+            for bad in (0, -1, True, "2"):
+                with self.assertRaises(CombatError):
+                    verify_match_export(out, workers=bad)
+                with self.assertRaises(CombatError):
+                    combat_verify(out, workers=bad)
+            self.assertEqual(cli_main(["verify", str(out), "--workers", "0"]), 2)
+
+            # Worker crash during parallel verify must fail closed with CombatError
+            class CrashingPool:
+                def __init__(self, max_workers):
+                    pass
+
+                def submit(self, fn, job, fp):
+                    fut = Future()
+                    fut.set_exception(BrokenProcessPool("simulated verify crash"))
+                    return fut
+
+                def shutdown(self, wait=True, cancel_futures=False):
+                    pass
+
+            with patch("crucible_sim.match_batch.ProcessPoolExecutor", CrashingPool):
+                with self.assertRaises(CombatError):
+                    verify_match_export(out, workers=2)
+
+            # Canonical float tamper rejected under workers=2
+            orig_jsonl = (out / "results.jsonl").read_text(encoding="utf-8")
+            lines = orig_jsonl.splitlines()
+            self.assertIn('"commands":40', lines[0])
+            tampered = [lines[0].replace('"commands":40', '"commands":40.0', 1), *lines[1:]]
+            (out / "results.jsonl").write_text("\n".join(tampered) + "\n", encoding="utf-8")
+            with self.assertRaises(CombatError):
+                verify_match_export(out, workers=2)
+
+            # Duplicate job_id rejected under workers=2
+            dup = [lines[0], lines[0], lines[2], lines[3]]
+            (out / "results.jsonl").write_text("\n".join(dup) + "\n", encoding="utf-8")
+            with self.assertRaises(CombatError):
+                verify_match_export(out, workers=2)
+
+            # Windows 61-worker cap directly exercised with 64 exported records
+            many_jobs = build_match_jobs(
+                players=2, seeds=[f"vcap-{i}" for i in range(32)],
+                deck="control", policy="baseline", command_limit=40,
+            )
+            stub_eval = lambda **kwargs: {"status": "completed", "winner": "P1", "commands": 1, "global_turns": 1, "result": {"kind": "win", "winner": "P1"}, "starting_seat": "P1"}
+            many_out = root / "many_report"
+            seen_max_workers: list[int] = []
+
+            class RecordingPool:
+                def __init__(self, max_workers):
+                    seen_max_workers.append(max_workers)
+
+                def submit(self, fn, job, fp):
+                    fut = Future()
+                    fut.set_result(_execute_match_job(job, fp))
+                    return fut
+
+                def shutdown(self, wait=True, cancel_futures=False):
+                    pass
+
+            with patch("crucible_sim.match_batch.evaluate_game", side_effect=stub_eval):
+                many_records = run_match_batch(root / "many.sqlite", many_jobs, limit=64, workers=1)
+                export_match_report(many_records, many_out, "cap-verify-test")
+                with (
+                    patch("crucible_sim.match_batch.os.name", "nt"),
+                    patch("crucible_sim.match_batch.ProcessPoolExecutor", RecordingPool),
+                ):
+                    self.assertEqual(verify_match_export(many_out, workers=62), 64)
+            self.assertEqual(seen_max_workers, [61])
+
 
 if __name__ == "__main__":
     unittest.main()
