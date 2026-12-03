@@ -13,6 +13,7 @@ from crucible_sim.study import (
     parse_players_arg,
     parse_policies_arg,
     run_match_study,
+    verify_study_export,
 )
 
 
@@ -152,6 +153,108 @@ class MatchStudyTests(unittest.TestCase):
                 ])
             self.assertEqual(code, 2)
             self.assertIn("tampered match record", stderr.getvalue())
+
+    def test_verify_study_export_and_cli_verify_valid_and_workers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "verify-study"
+            run_match_study(
+                out,
+                players=(2,),
+                decks=("control", "package"),
+                policies=("baseline",),
+                seeds=1,
+                command_limit=50,
+                workers=1,
+                verify=False,
+            )
+            self.assertEqual(verify_study_export(out, workers=1), 4)
+            self.assertEqual(verify_study_export(out, workers=2), 4)
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = cli.main(["verify", str(out), "--workers", "2"])
+            self.assertEqual(code, 0, stderr.getvalue())
+            self.assertIn("Verified 4 deterministic study match records.", stdout.getvalue())
+
+            for bad_workers in (0, -1, True):
+                with self.assertRaises(CombatError):
+                    verify_study_export(out, workers=bad_workers)
+
+    def test_verify_study_export_rejects_tampering_and_invalid_structures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "study"
+            run_match_study(
+                base,
+                players=(2,),
+                decks=("control",),
+                policies=("baseline",),
+                seeds=1,
+                command_limit=50,
+                workers=1,
+                verify=True,
+            )
+            summary_path = base / "study_summary.json"
+            md_path = base / "study_summary.md"
+            orig_summary = summary_path.read_text(encoding="utf-8")
+            orig_md = md_path.read_text(encoding="utf-8")
+
+            # 1. Tampered markdown report
+            md_path.write_text(orig_md + "\ntampered\n", encoding="utf-8")
+            with self.assertRaises(CombatError):
+                verify_study_export(base)
+            md_path.write_text(orig_md, encoding="utf-8")
+
+            # 2. Tampered totals in study_summary.json
+            tampered = json.loads(orig_summary)
+            tampered["totals"]["saved_matches"] = 999
+            summary_path.write_text(json.dumps(tampered), encoding="utf-8")
+            with self.assertRaises(CombatError):
+                verify_study_export(base)
+
+            # 3. Tampered aggregate_wins_by_players
+            tampered = json.loads(orig_summary)
+            tampered["aggregate_wins_by_players"]["2"]["saved_matches"] = 999
+            summary_path.write_text(json.dumps(tampered), encoding="utf-8")
+            with self.assertRaises(CombatError):
+                verify_study_export(base)
+
+            # 4. Path-traversal slug rejected
+            tampered = json.loads(orig_summary)
+            tampered["rows"][0]["slug"] = "../escape"
+            summary_path.write_text(json.dumps(tampered), encoding="utf-8")
+            with self.assertRaises(CombatError):
+                verify_study_export(base)
+
+            # 5. Mismatched coverage version rejected
+            tampered = json.loads(orig_summary)
+            tampered["coverage_version"] = -1
+            summary_path.write_text(json.dumps(tampered), encoding="utf-8")
+            with self.assertRaises(CombatError):
+                verify_study_export(base)
+
+            # Restore summary and tamper a child match record
+            summary_path.write_text(orig_summary, encoding="utf-8")
+            child_results = base / "p2-control-baseline" / "results.jsonl"
+            records = [json.loads(line) for line in child_results.read_text(encoding="utf-8").splitlines() if line.strip()]
+            records[0]["result_hash"] = "tampered"
+            child_results.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+            with self.assertRaises(CombatError):
+                verify_study_export(base)
+
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                code = cli.main(["verify", str(base)])
+            self.assertEqual(code, 2)
+
+            # Empty folder rejected fail-closed by CLI verify
+            empty = Path(tmp) / "empty"
+            empty.mkdir()
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                code = cli.main(["verify", str(empty)])
+            self.assertEqual(code, 2)
+            self.assertIn("manifest.json", stderr.getvalue())
 
 
 if __name__ == "__main__":
