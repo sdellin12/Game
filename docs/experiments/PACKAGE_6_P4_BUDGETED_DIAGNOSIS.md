@@ -23,17 +23,17 @@ single-seed tuning.
 ## Reproduction Command and Observed Result (`4238f0e`)
 
 ```bash
-PYTHONPATH=src python3 -m crucible_play.package_eval --ablation --players 4 --seeds package-6 --seat P4 --deck package --policies baseline budgeted --trace-output lab-runs/package-6-p4-budgeted-traces.json > lab-runs/package-6-p4-budgeted-ablation.json
+mkdir -p lab-runs && PYTHONPATH=src python3 -m crucible_play.package_eval --ablation --players 4 --seeds package-6 --seat P4 --deck package --policies baseline budgeted --trace-output lab-runs/package-6-p4-budgeted-traces.json > lab-runs/package-6-p4-budgeted-ablation.json
 ```
 
 | Revision | Policy | Winner | Global turns | Commands | `P4` eliminated | `beacon-03` entries / delivered | `beacon-01` delivered | Focus resources paid |
 |---|---|---|---:|---:|---:|---|---:|---:|
-| `4238f0e` (`main`) | `baseline` | **P4** | 39 | 1,259 | — | 0 / 0 | 5 | 14 |
-| `4238f0e` (`main`) | `budgeted` | **P4** | 45 | 1,395 | — | 1 / 0 | 9 | 19 |
+| `4238f0e` (`main`, post-PR #46) | `baseline` | **P4** | 39 | 1,259 | — | 0 / 0 | 5 | 14 |
+| `4238f0e` (`main`, post-PR #46) | `budgeted` | **P4** | 45 | 1,395 | — | 1 / 0 | 9 | 19 |
+| `ba74dad` (post-PR #37, pre-PR #46) | `baseline` | **P4** | 87 | 2,433 | — | 0 / 0 | 31 | — |
+| `ba74dad` (post-PR #37, pre-PR #46) | `budgeted` | **P4** | 84 | 2,459 | — | 1 / 1 | 24 | — |
 | `4e1e7e6` (pre-PR #37) | `baseline` | **P4** | 39 | 1,259 | — | 0 / 0 | 5 | 14 |
 | `4e1e7e6` (pre-PR #37) | `budgeted` | **P3** | 69 | 1,921 | turn 69 | 1 / 0 | 20 | 23 |
-| `ba74dad` (PR #37) | `baseline` | **P4** | 87 | 2,433 | — | 0 / 0 | 31 | — |
-| `ba74dad` (PR #37) | `budgeted` | **P4** | 84 | 2,459 | — | 1 / 1 | 24 | — |
 
 ## First Same-View Divergent Decision
 
@@ -52,39 +52,62 @@ On both `4238f0e` and `4e1e7e6`, the first same-view divergence between
 Four ranked, falsifiable hypotheses (H1–H4) were posted on Issue #53 before
 running probes:
 
-### H1 — Targeting changes eliminated the historical loss (**Confirmed**)
-Re-running the exact command on clean temporary worktrees of `4e1e7e6` (pre-PR
-#37) and `ba74dad` (PR #37) confirms that the `P4` loss reproduced on `4e1e7e6`
-(`P3` win at turn `69`) and disappeared once PR #37 (`ba74dad`) and PR #46
-(`f2a9ecb` / `4238f0e`) changed multiplayer targeting.
+### H1 — Targeting changes eliminated the historical loss (**Confirmed; isolated to PR #37**)
+Re-running the exact command on clean detached worktrees of `4e1e7e6` (pre-PR
+#37) and `ba74dad` (intermediate post-PR #37 / pre-PR #46) isolates the
+transition:
+- On `4e1e7e6` (pre-PR #37), the documented `P4` loss reproduces (`baseline` P4
+  win in `39` turns vs. `budgeted` `P3` win / `P4` elimination at turn `69`).
+- On `ba74dad` (post-PR #37, pre-PR #46), **PR #37 alone already eliminates the
+  `P4` loss**: both `baseline` (`87` turns) and `budgeted` (`84` turns) win for
+  `P4` (first divergence shifts to command `821`, turn `23`, `MainBefore`).
+- On `4238f0e` (post-PR #46 / `main`), both policies continue to win for `P4`
+  (`39` vs. `45` turns).
 
 ### H2 — `discard_values` keeping `beacon-03` caused the loss (**Falsified**)
-Single-variable ablation toggling only `discard_values=False`
-(`budgeted-no-discard` and `revised-no-discard`) causes `P4` to **lose at turn
+Disabling only `discard_values` (`revised-no-discard` in the committed evaluator
+and `choose_package_move(..., discard_values=False, preserve_creatures=True,
+followup_budget=True)` in the inline probe below) causes `P4` to **lose at turn
 `70` (`P3` win)** on **both** `4e1e7e6` and `4238f0e`. Keeping `beacon-03` via
 `discard_values=True` was not the cause of the loss; on `4238f0e`, disabling
 `discard_values` actually introduces a loss.
 
 ### H3 — `sequencing` / `followup_budget` caused the historical loss (**Confirmed for `sequencing`; falsified for `followup_budget`**)
 
-Single-variable ablations changing one flag at a time:
+**Committed CLI `--ablation` reproduction** (runs `baseline`, `budgeted`,
+`revised`, `revised-no-discard`, `revised-no-setup`, `revised-no-guard` directly
+via `src/crucible_play/package_eval.py`):
 
-| Variant | `4238f0e` winner (turns) | `4e1e7e6` winner (turns) | `beacon-03` entries | Notes |
-|---|---|---|---:|---|
-| `baseline` | P4 (39) | P4 (39) | 0 | Control policy |
-| `budgeted` | P4 (45) | P3 (69, P4 elim 69) | 1 | Full candidate |
-| `revised` (`followup_budget=False`) | P4 (45) | P3 (69, P4 elim 69) | 1 | Identical to `budgeted` on both revisions |
-| `budgeted-no-guard` (`draw_guard=False`) | P4 (45) | P3 (69, P4 elim 69) | 1 | Identical to `budgeted` on both revisions |
-| `budgeted-no-discard` (`discard_values=False`) | P3 (70, P4 elim 70) | P3 (70, P4 elim 70) | 0 | Matches baseline turn-11 discard, then loses |
-| `budgeted-no-setup` (`sequencing=False`) | P4 (45) | **P4 (49)** | 1 | **Restores P4 win on `4e1e7e6`** |
+```bash
+PYTHONPATH=src python3 -m crucible_play.package_eval --ablation --players 4 --seeds package-6 --seat P4 --deck package --policies baseline budgeted revised revised-no-discard revised-no-setup revised-no-guard
+```
 
-Isolating `baseline` vs. `budgeted-no-discard` (where turn-11 `effect_discard`
-is identical) exposes the exact `sequencing=True` divergence at **command `923`,
-global turn `26`, phase `MainBefore`** (trace index `235`, `kind: play_card`;
-public state: `health=30`, `available=5`, `deck_count=26`, `creatures=7`):
+**Single-variable `budgeted` probe** (since `POLICIES` in `package_eval.py`
+exposes `revised-no-*` with `followup_budget=False` rather than `budgeted-no-*`,
+the single-variable `followup_budget=True` toggles below were verified in-process
+without modifying repository code):
+
+```bash
+PYTHONPATH=src python3 -c "from functools import partial; import crucible_play.package_opponent as po; from crucible_play.package_eval import evaluate_game; [print(n, (setattr(po, 'choose_budgeted_move', partial(po.choose_package_move, **kw)) or evaluate_game(4, 'package-6', 'P4', 'package', 'budgeted'))['result']) for n, kw in (('discard=F', dict(discard_values=False, preserve_creatures=True, followup_budget=True)), ('seq=F', dict(sequencing=False, preserve_creatures=True, followup_budget=True)), ('guard=F', dict(draw_guard=False, preserve_creatures=True, followup_budget=True)))]"
+```
+
+| Variant (config) | Source | `4238f0e` winner (turns) | `4e1e7e6` winner (turns) | `beacon-03` entries | Notes |
+|---|---|---|---:|---:|---|
+| `baseline` (`choose_move`) | CLI `--ablation` | P4 (39) | P4 (39) | 0 | Control policy |
+| `budgeted` (`choose_budgeted_move`) | CLI `--ablation` | P4 (45) | P3 (69, P4 elim 69) | 1 | Full candidate |
+| `revised` (`followup_budget=False`) | CLI `--ablation` | P4 (45) | P3 (69, P4 elim 69) | 1 | Identical commands to `budgeted` on both revisions |
+| `revised-no-guard` / inline `guard=F` | CLI / inline probe | P4 (45) | P3 (69, P4 elim 69) | 1 | Identical to `budgeted` on both revisions |
+| `revised-no-discard` / inline `discard=F` | CLI / inline probe | P3 (70, P4 elim 70) | P3 (70, P4 elim 70) | 0 | Matches baseline turn-11 discard, then loses |
+| `revised-no-setup` / inline `seq=F` | CLI / inline probe | P4 (45) | **P4 (49)** | 1 | **Restores P4 win on `4e1e7e6`** |
+
+Isolating `baseline` vs. `revised-no-discard` (identical to inline `discard=F`,
+where turn-11 `effect_discard` matches `baseline`) exposes the exact
+`sequencing=True` divergence at **command `923`, global turn `26`, phase
+`MainBefore`** (trace index `235`, `kind: play_card`; public state:
+`health=30`, `available=5`, `deck_count=26`, `creatures=7`):
 
 - **`baseline`** plays `spell-09` (cost `3` discard recovery).
-- **`budgeted-no-discard`** overrides `spell-09` to play
+- **`revised-no-discard` / `discard=F`** overrides `spell-09` to play
   `proposal-deep-archive` (cost `5` draw-3, score `50` in
   `choose_package_move` because `len(hand) <= 4`), spending all `5` available
   resources and flipping the `39`-turn `P4` win into a `70`-turn `P4` loss on

@@ -37,6 +37,13 @@ Start with PROJECT_STATE.md and AI_HANDOFF.md. Product decisions and rules have 
 | [docs/RULES_DRAFT.md](RULES_DRAFT.md) | Current guide | Canonical gameplay rules |
 | [docs/SAVE_FORMAT.md](SAVE_FORMAT.md) | Current guide | Current private-save contract |
 | [docs/UX_CONTENT_PLAN.md](UX_CONTENT_PLAN.md) | Plan/specification | Read status banner; future scope is not implemented scope |
+| [docs/adr/0001-shared-deterministic-rules-core.md](adr/0001-shared-deterministic-rules-core.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
+| [docs/adr/0002-attack-health-only-combat.md](adr/0002-attack-health-only-combat.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
+| [docs/adr/0003-permanent-player-elimination.md](adr/0003-permanent-player-elimination.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
+| [docs/agents/domain.md](agents/domain.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
+| [docs/agents/issue-tracker.md](agents/issue-tracker.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
+| [docs/agents/multi-agent-workflow.md](agents/multi-agent-workflow.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
+| [docs/agents/triage-labels.md](agents/triage-labels.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
 | [docs/experiments/ATOMIC_COORDINATOR.md](experiments/ATOMIC_COORDINATOR.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
 | [docs/experiments/AUTHORED_TRIGGERS.md](experiments/AUTHORED_TRIGGERS.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
 | [docs/experiments/DISCARD_CONTINUATION.md](experiments/DISCARD_CONTINUATION.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
@@ -51,6 +58,7 @@ Start with PROJECT_STATE.md and AI_HANDOFF.md. Product decisions and rules have 
 | [docs/experiments/OPPONENT_LEADERS.md](experiments/OPPONENT_LEADERS.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
 | [docs/experiments/OPPONENT_TACTICS.md](experiments/OPPONENT_TACTICS.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
 | [docs/experiments/OPTIONAL_TRIGGERS.md](experiments/OPTIONAL_TRIGGERS.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
+| [docs/experiments/PACKAGE_6_P4_BUDGETED_DIAGNOSIS.md](experiments/PACKAGE_6_P4_BUDGETED_DIAGNOSIS.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
 | [docs/experiments/PACKAGE_ABLATION.md](experiments/PACKAGE_ABLATION.md) | Generated experiment table | Use the named generator; retain historical inputs |
 | [docs/experiments/PACKAGE_BUDGET.md](experiments/PACKAGE_BUDGET.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
 | [docs/experiments/PACKAGE_BUDGET_COMPARISON.md](experiments/PACKAGE_BUDGET_COMPARISON.md) | Generated experiment table | Use the named generator; retain historical inputs |
@@ -68,6 +76,9 @@ Start with PROJECT_STATE.md and AI_HANDOFF.md. Product decisions and rules have 
 | [docs/experiments/TRIGGER_REWARDS.md](experiments/TRIGGER_REWARDS.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
 | [docs/experiments/TURN_DRAW_FOUNDATION.md](experiments/TURN_DRAW_FOUNDATION.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
 | [docs/experiments/ZONE_MOVES.md](experiments/ZONE_MOVES.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
+| [docs/studies/SEAT_TARGETING_216_2026-12-03.md](studies/SEAT_TARGETING_216_2026-12-03.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
+| [docs/studies/SEAT_TARGETING_216_POST_PR46_2026-12-03.md](studies/SEAT_TARGETING_216_POST_PR46_2026-12-03.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
+| [docs/studies/SEAT_TARGETING_4P_24_SEED_2026-12-03.md](studies/SEAT_TARGETING_4P_24_SEED_2026-12-03.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
 | [references/tcg/README.md](../references/tcg/README.md) | External reference intake | Reference-only; never automatic Crucible rules |
 | [references/tcg/digimon/README.md](../references/tcg/digimon/README.md) | External reference intake | Reference-only; never automatic Crucible rules |
 | [references/tcg/hearthstone/README.md](../references/tcg/hearthstone/README.md) | External reference intake | Reference-only; never automatic Crucible rules |
