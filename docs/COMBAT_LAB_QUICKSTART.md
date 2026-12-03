@@ -170,10 +170,9 @@ reports summarize games and are not interchangeable with combat encounter
 reports. On checkpoint or settings mismatch, the runner rejects resume instead
 of mixing incompatible results.
 
-On the `7929c0d` baseline, `--workers N` is available on `batch` for combat
-experiments. Match-batch worker selection through `matches --workers N` and a
-Workers field in the Full-match tab are in PR #30; use them after that change is
-merged.
+Use `--workers N` on either `batch` (combat experiments) or `matches`
+(full-match simulations). The default is 1; values must be positive. The Desktop
+Lab exposes the same setting in both the Combat batch and Full-match batch tabs.
 
 
 ## Batch progress and failures
@@ -239,11 +238,12 @@ py -3 run_desktop.py
 Requires Python with Tkinter. The window has **Combat batch** and **Full-match
 batch** tabs. In Combat batch, choose matrix or groups, budget, batch size and
 worker count. In Full-match batch, set player count, deck, policy, seed
-rotations, batch size and checkpoint. Both tabs use a new `.sqlite` checkpoint
-or an existing matching checkpoint. Click Run / Resume. Results go into a fresh
+rotations, batch size, worker count and checkpoint. Both tabs use a new
+`.sqlite` checkpoint or an existing matching checkpoint. Click Run / Resume.
+Results go into a fresh
 `reports/<unique-id>` directory beside the checkpoint. Open latest report opens
 the standalone HTML in your browser. The window shows runner logs.
-Pause/Cancel stop between combat jobs; Run / Resume starts the next batch.
+Pause/Cancel stop between the current jobs; Run / Resume starts the next batch.
 Closing a running window requests pause and waits for report export before exit.
 Startup validation and export can take time before a stop request is honored.
 Use one window/process per checkpoint. The packaged entry point is `crucible-lab`
