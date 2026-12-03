@@ -381,13 +381,19 @@ class LabWindow:
             initialdir=str(self.report.parent) if self.report else None)
         if not directory:
             return
+        try:
+            raw_workers = self.match_workers.get() if self.active_mode() == 'matches' else self.workers.get()
+            workers = _parse_positive_int(raw_workers, 'Workers')
+        except ValueError as exc:
+            messagebox.showerror('Cannot inspect replays', str(exc))
+            return
         self.inspect_button.configure(state='disabled')
         self.status.set('Verifying replays before opening inspector...')
         results = queue.Queue()
         def load():
             from .replay import load_replays
             try:
-                results.put((load_replays(directory), None))
+                results.put((load_replays(directory, workers=workers), None))
             except Exception as exc:
                 results.put((None, str(exc)))
         threading.Thread(target=load, daemon=True).start()
@@ -402,9 +408,12 @@ class LabWindow:
                 self.status.set('Replay verification failed.')
                 messagebox.showerror('Cannot inspect replays', error)
             else:
-                from .replay import ReplayWindow
+                from .replay import ReplayWindow, is_match_record
                 ReplayWindow(self.root, records)
-                self.status.set(f'Opened {len(records)} verified public combat replays.')
+                if records and is_match_record(records[0]):
+                    self.status.set(f'Opened {len(records)} verified full-match records.')
+                else:
+                    self.status.set(f'Opened {len(records)} verified public combat replays.')
         self.root.after(100, poll_load)
 
     def open_report(self):
