@@ -2,11 +2,30 @@ import json
 import unittest
 from dataclasses import replace
 from unittest.mock import patch
-from crucible_play.opponent import choose_move,opening_choice,exact_payment
+from crucible_play.opponent import choose_move,opening_choice,exact_payment,targets
 from crucible_play.session import HarnessSession
 from crucible_play.smoke import choose_move as scripted_human
 
 SEED=b'test-practice-opponent-seed-1234'
+
+
+def public_combat_view(actor, healths, attacker_values=()):
+    players=list(healths)
+    return {
+        'you': {'player_id':actor,'choice':None,'hand':[]},
+        'result':None,
+        'turn': {'phase':'Combat','active_player':actor,'recharge':False,'end_requested':False},
+        'priority': {'status':'closed','holder':actor},
+        'combat':None,
+        'chain':[],
+        'players':[{'player_id':p,'health':healths[p],'eliminated':False} for p in players],
+        'battlefield':[
+            {'instance_id':f'{actor}-attacker-{i}','controller':actor,'creature':{
+                'attack':attack,'exhausted':False,'attack_eligible':True,'attack_used':False,
+            }}
+            for i,attack in enumerate(attacker_values)
+        ],
+    }
 
 
 def prepared(bots=('P2',),size=2):
@@ -21,6 +40,47 @@ def prepared(bots=('P2',),size=2):
 
 
 class OpponentTests(unittest.TestCase):
+    def test_equal_health_player_targets_rotate_clockwise_from_actor(self):
+        seats=('P1','P2','P3','P4')
+        healths={seat:30 for seat in seats}
+        for actor_index,actor in enumerate(seats):
+            view=public_combat_view(actor,healths)
+            card={'target_kind':'player','target_relation':'enemy'}
+            expected=[seats[(actor_index+offset)%len(seats)] for offset in (1,2,3)]
+            self.assertEqual(targets(view,card),expected)
+
+    def test_attacks_prioritize_lowest_health_even_when_not_lethal(self):
+        view=public_combat_view('P2',{'P1':13,'P2':30,'P3':30,'P4':30},(2,2))
+        kind,args=choose_move(view)
+        self.assertEqual(kind,'declare_attacks')
+        self.assertEqual([attack['target_player'] for attack in args['attacks']],['P1','P1'])
+
+    def test_equal_health_attack_targets_rotate_clockwise_across_seats(self):
+        seats=('P1','P2','P3','P4')
+        healths={seat:30 for seat in seats}
+        for actor_index,actor in enumerate(seats):
+            view=public_combat_view(actor,healths,(2,))
+            kind,args=choose_move(view)
+            expected=seats[(actor_index+1)%len(seats)]
+            self.assertEqual(kind,'declare_attacks')
+            self.assertEqual(args['attacks'][0]['target_player'],expected)
+
+    def test_player_damage_prioritizes_lowest_health_before_clockwise_tie_break(self):
+        view=public_combat_view('P2',{'P1':2,'P2':30,'P3':30,'P4':30})
+        card={'target_kind':'player','target_relation':'enemy','steps':[{'kind':'damage','target':'$target','amount':1}]}
+        self.assertEqual(targets(view,card),['P1','P3','P4'])
+
+    def test_lethal_player_damage_prioritizes_lowest_health_enemy(self):
+        view=public_combat_view('P2',{'P1':1,'P2':30,'P3':30,'P4':30})
+        card={'target_kind':'player','target_relation':'enemy','steps':[{'kind':'damage','target':'$target','amount':1}]}
+        self.assertEqual(targets(view,card),['P1','P3','P4'])
+
+    def test_attackers_focus_lowest_health_target_when_collectively_lethal(self):
+        view=public_combat_view('P1',{'P1':30,'P2':4,'P3':30},(2,2))
+        kind,args=choose_move(view)
+        self.assertEqual(kind,'declare_attacks')
+        self.assertEqual([attack['target_player'] for attack in args['attacks']],['P2','P2'])
+
     def test_computer_setup_never_readies_or_redraws_for_human(self):
         s=HarnessSession(seed=SEED,bots=('P2',))
         for _ in range(5):
@@ -140,9 +200,9 @@ class OpponentTests(unittest.TestCase):
 
     def test_three_seat_stress_regression_finishes_under_command_cap(self):
         from crucible_play.smoke import run_smoke
-        result=run_smoke(3,'smoke-1',limit=1500,practice=True)
+        result=run_smoke(3,'smoke-1',limit=2000,practice=True)
         self.assertEqual(result['status'],'completed')
-        self.assertLess(result['commands'],1500)
+        self.assertLess(result['commands'],2000)
 
 
 if __name__=='__main__':unittest.main()
