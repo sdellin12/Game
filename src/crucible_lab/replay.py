@@ -1,18 +1,121 @@
-"""Verified public-combat replay browser."""
+"""Verified public-combat and full-match replay browser."""
 import json
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
+from crucible_core import CombatError
 from crucible_sim.cli import verify
+from crucible_sim.match_batch import verify_match_export
 
 
-def load_replays(directory):
+def is_match_record(record):
+    return isinstance(record, dict) and 'job' in record and 'input' not in record
+
+
+def load_replays(directory, *, workers=1):
     directory = Path(directory)
-    verify(directory)
-    return [json.loads(line) for line in (directory / 'results.jsonl').read_text(encoding='utf-8').splitlines()]
+    manifest_path = directory / 'manifest.json'
+    if not manifest_path.is_file():
+        raise CombatError('manifest.json not found in selected report folder')
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError) as exc:
+        raise CombatError(f'invalid manifest.json: {exc}') from exc
+    if manifest.get('kind') == 'matches':
+        verify_match_export(directory, workers=workers)
+    else:
+        verify(directory, workers=workers)
+    return [
+        json.loads(line)
+        for line in (directory / 'results.jsonl').read_text(encoding='utf-8').splitlines()
+        if line.strip()
+    ]
+
+
+def _match_outcome_label(result):
+    if not isinstance(result, dict):
+        return 'incomplete'
+    outcome = result.get('result')
+    if not isinstance(outcome, dict):
+        return 'incomplete' if outcome is None else str(outcome)
+    if outcome.get('kind') == 'draw':
+        return 'draw'
+    winner = outcome.get('winner')
+    return f'win {winner}' if winner else str(outcome.get('kind', 'completed'))
+
+
+def replay_label(record):
+    if is_match_record(record):
+        job = record['job']
+        outcome = _match_outcome_label(record.get('result'))
+        return f"{job['players']}p {job['deck']} ({job['policy']}) | {job['seed']} {job['seat']} -> {outcome}"
+    return record['input'].get('name', record['job_id'])
+
+
+def replay_search_text(record):
+    if is_match_record(record):
+        job = record['job']
+        res = record.get('result') if isinstance(record.get('result'), dict) else {}
+        status = res.get('status', 'incomplete' if not res else '')
+        parts = [
+            replay_label(record),
+            str(record.get('job_id', '')),
+            str(job.get('seed', '')),
+            str(job.get('seat', '')),
+            str(job.get('deck', '')),
+            str(job.get('policy', '')),
+            str(status),
+            str(res.get('starting_seat', '')),
+        ]
+        return ' '.join(parts)
+    return record['input'].get('name', '') + record['job_id']
+
+
+def _match_replay_text(record):
+    job = record['job']
+    raw_res = record.get('result')
+    res = raw_res if isinstance(raw_res, dict) else {}
+    outcome = _match_outcome_label(raw_res)
+    status = res.get('status', 'incomplete' if not res else 'unknown')
+    elim = res.get('eliminated_at_global_turn')
+    elim_str = f"turn {elim}" if elim is not None else 'not eliminated'
+    lines = [
+        replay_label(record),
+        f"Job: {record['job_id']}",
+        'Verified full-match summary — public stats only (no private hands or deck order).',
+        '',
+        'CONFIGURATION',
+        f"Players: {job['players']} | Seed: {job['seed']} | Experimental seat: {job['seat']}",
+        f"Deck: {job['deck']} | Policy: {job['policy']} | Command limit: {job['command_limit']}",
+        '',
+        'OUTCOME',
+        f"Status: {status} | Result: {outcome}",
+        f"Starting seat: {res.get('starting_seat', 'unknown')} | Global turns: {res.get('global_turns', 0)} | Commands: {res.get('commands', 0)}",
+        f"Experimental seat elimination: {elim_str} | Experimental own starts: {res.get('experimental_own_starts', 0)}",
+        '',
+        'PACKAGE & RESOURCE METRICS',
+        f"Entries: {json.dumps(res.get('entries', {}), sort_keys=True)}",
+        f"Queued: {json.dumps(res.get('queued', {}), sort_keys=True)}",
+        f"Delivered: {json.dumps(res.get('delivered', {}), sort_keys=True)}",
+        (
+            f"End discards: {res.get('end_discards', 0)} | "
+            f"Outlet discards: {res.get('outlet_discards', 0)} | "
+            f"Paid refills: {res.get('paid_refills', 0)} | "
+            f"Recharge turns: {res.get('recharge_turns', 0)} | "
+            f"Focus resources paid: {res.get('focus_resources_paid', 0)}"
+        ),
+        '',
+        'PROVENANCE',
+        f"Result hash: {record.get('result_hash', 'n/a')}",
+        f"Content hash: {res.get('content_hash', 'n/a')}",
+        f"Deck hash: {res.get('deck_hash', 'n/a')}",
+    ]
+    return '\n'.join(lines)
 
 
 def replay_text(record):
+    if is_match_record(record):
+        return _match_replay_text(record)
     lines = [record['input'].get('name', 'Combat'), f"Job: {record['job_id']}",
              'Public combat snapshot — response windows already closed.', '', 'BEFORE']
     def board(state):
@@ -36,14 +139,27 @@ def replay_text(record):
 class ReplayWindow:
     def __init__(self, parent, records):
         self.records = records
+        self.is_match = bool(records) and is_match_record(records[0])
         self.window = tk.Toplevel(parent)
-        self.window.title('The Crucible — Verified combat replays')
+        self.window.title(
+            'The Crucible — Verified full-match records'
+            if self.is_match else 'The Crucible — Verified combat replays'
+        )
         self.window.geometry('1100x650')
         frame = ttk.Frame(self.window, padding=12)
         frame.pack(fill='both', expand=True)
-        ttk.Label(frame, text=f'{len(records)} verified encounters. Select a scenario; damage events resolve simultaneously.').pack(anchor='w')
+        header = (
+            f'{len(records)} verified full-match records. Select a match to inspect public outcomes and metrics.'
+            if self.is_match else
+            f'{len(records)} verified encounters. Select a scenario; damage events resolve simultaneously.'
+        )
+        ttk.Label(frame, text=header).pack(anchor='w')
         self.query = tk.StringVar()
-        ttk.Label(frame, text='Filter by scenario name or job ID').pack(anchor='w', pady=(8, 0))
+        filter_label = (
+            'Filter by seed, seat, deck, policy, winner, or job ID'
+            if self.is_match else 'Filter by scenario name or job ID'
+        )
+        ttk.Label(frame, text=filter_label).pack(anchor='w', pady=(8, 0))
         ttk.Entry(frame, textvariable=self.query).pack(fill='x')
         panes = ttk.Panedwindow(frame, orient='horizontal')
         panes.pack(fill='both', expand=True, pady=8)
@@ -67,10 +183,10 @@ class ReplayWindow:
     def filter(self, *_):
         query = self.query.get().casefold()
         self.visible = [i for i, r in enumerate(self.records)
-                        if query in (r['input'].get('name', '') + r['job_id']).casefold()]
+                        if query in replay_search_text(r).casefold()]
         self.list.delete(0, 'end')
         for i in self.visible:
-            self.list.insert('end', self.records[i]['input'].get('name', self.records[i]['job_id']))
+            self.list.insert('end', replay_label(self.records[i]))
         self.detail.configure(state='normal'); self.detail.delete('1.0', 'end'); self.detail.configure(state='disabled')
         if self.visible:
             self.list.selection_set(0)

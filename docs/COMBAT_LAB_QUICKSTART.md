@@ -286,14 +286,17 @@ separate from the combat replay inspector described below.
 
 ## Replay inspector
 
-Click **Inspect exported replays...** and choose a report directory. Loading
-recomputes its records against the current engine before opening. Verification
-runs in a background thread so the desktop remains responsive. Search by scenario
-name or job ID, select an encounter, and inspect the public before/after boards,
-declarations and simultaneous damage calculations. A mismatched engine or altered
-record is rejected. This is a single-combat inspector, not a turn-by-turn match
-replay. Data is loaded into memory. This inspector covers combat encounters;
-full-match batches have their own aggregate reports and verification command.
+Click **Inspect exported replays...** and choose a report directory (either a
+combat encounter report or a full-match batch report). Loading recomputes and
+verifies its records against the current engine before opening, using the active
+tab's **Workers** value. Verification runs in a background thread so the desktop
+remains responsive. For combat reports, search by scenario name or job ID and
+inspect public before/after boards, declarations and simultaneous damage
+calculations. For full-match reports, search by seed, seat, deck, policy, winner
+or job ID and inspect verified public match outcomes, turn/command counts,
+package metrics and provenance hashes (no private hands or deck order). A
+mismatched engine or altered record is rejected. This inspector is not a
+turn-by-turn match log; data is loaded into memory.
 
 ## Portable Windows app
 
