@@ -253,6 +253,13 @@ Startup validation and export can take time before a stop request is honored.
 Use one window/process per checkpoint. The packaged entry point is `crucible-lab`
 after installation; a standalone Windows executable is not built yet.
 
+To replay-check an exported report, click **Verify exported report...** in either
+tab and choose its report folder. Choose the Combat batch tab to use its
+**Workers** value, or the Full-match batch tab to use that tab's **Workers**
+value. Verification runs in the background; progress and the final result appear
+in the window log and status line. The same button accepts combat and full-match
+report folders. Verification cannot be paused; closing the window cancels it.
+
 ## Comparison summaries and desktop review
 summary.json and report.html now group identical public starting boards and
 attacking creature sets. Each row shows encounter count and observed ranges for
