@@ -22,10 +22,12 @@ configuration report passed `run_lab.py verify --workers 2`.
 
 Each seed rotation runs one match per seat (12 matches for 2p, 18 for 3p, 24
 for 4p; 216 total). The six rotations are the independent seed blocks; rotated
-matches within a block are correlated. In `control` mirror configurations
-(`baseline` and `budgeted`), rotating the experimental seat changes neither
-deck nor policy, so those 12/18/24 rows repeat the same six seeded games across
-seats and represent six distinct seed outcomes rather than independent trials.
+matches within a block are correlated. In `control / baseline` mirrors, rotating
+the experimental seat changes neither deck nor policy, so those 12/18/24 rows
+repeat the same six seeded games across seats and represent six distinct seed
+outcomes rather than independent trials. (In `control / budgeted`, the
+experimental seat uses `choose_budgeted_move` while other seats use
+`choose_move`, so seat rotation changes which seat runs the budgeted policy.)
 
 ## Results
 
