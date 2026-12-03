@@ -1263,7 +1263,9 @@ def _validate_leaders(state, zone_ids):
         for location,ability in (('reserve',d.reserve_ability),('battlefield',d.battle_ability)):
             if (type(ability) is not LeaderAbility or not _name(ability.key) or ability.timing not in ('main','reaction')
                     or type(ability.exhaust_source) is not bool or type(ability.once_per_turn) is not bool
-                    or (location=='reserve' and ability.exhaust_source)):
+                    or type(ability.both_locations) is not bool
+                    or (location=='reserve' and ability.exhaust_source)
+                    or (ability.both_locations and ability.exhaust_source)):
                 raise UnsupportedMatchRule('unsupported leader ability')
             _validate_card_definition(CardDefinition(ability.key,'reaction' if ability.timing=='reaction' else 'action',ability.cost,ability.steps,
                                                     target_kind=ability.target_kind,target_relation=ability.target_relation))
@@ -1292,7 +1294,11 @@ def _validate_leaders(state, zone_ids):
 def leader_ability_available(state, leader, ability):
     if leader.owner not in _living(state) or leader.recovering:return False
     definition=_leader_definition(state,leader)
-    if ability!=(definition.reserve_ability if leader.location=='reserve' else definition.battle_ability):return False
+    if ability==definition.reserve_ability:
+        if leader.location!='reserve' and not ability.both_locations:return False
+    elif ability==definition.battle_ability:
+        if leader.location!='battlefield' and not ability.both_locations:return False
+    else:return False
     key=f'leader-ability:{leader.instance_id}:{ability.key}'
     if ability.once_per_turn and (key,state.turn.turn_id) in state.action_uses:return False
     if ability.exhaust_source:

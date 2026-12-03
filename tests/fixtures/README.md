@@ -34,3 +34,9 @@ preserves a native-v5 interrupted refill and its original continuation. V6 conve
 adds only discard continuation defaults while preserving v5 choices and content hashes.
 These are synthetic regression inputs, not user saves; never regenerate them from
 current models. Current native-v6 roundtrips are exercised in test_effect_discard.py.
+
+`save_v6_before_both_location_leader.json.gz` archives a native-v6 discard-choice
+snapshot (with active `Resolution.discard_request`, zero shuffles, and frozen
+`discard_draw_pack` content hash) and its exact `effect_discard` next-command result
+before adding `LeaderAbility.both_locations=False`. V7 conversion adds only the
+`both_locations=False` default while preserving v6 discard cursors and content hashes.

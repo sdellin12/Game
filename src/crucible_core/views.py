@@ -169,7 +169,7 @@ def _leaders(state):
         definition=next(d for d in state.leader_definitions if d.key==leader.definition_key)
         abilities=[]
         for location,ability in (('reserve',definition.reserve_ability),('battlefield',definition.battle_ability)):
-            abilities.append({'key':ability.key,'location':location,'cost':ability.cost,'timing':ability.timing,
+            abilities.append({'key':ability.key,'location':location,'both_locations':ability.both_locations,'cost':ability.cost,'timing':ability.timing,
                              'target_kind':ability.target_kind,'target_relation':ability.target_relation,
                              'exhaust_source':ability.exhaust_source,'once_per_turn':ability.once_per_turn,
                              'steps':[_step(s) for s in ability.steps],

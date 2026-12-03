@@ -12,6 +12,7 @@ class LeaderAbility:
     target_relation: str = 'any'
     exhaust_source: bool = False
     once_per_turn: bool = True
+    both_locations: bool = False
 
 
 @dataclass(frozen=True)

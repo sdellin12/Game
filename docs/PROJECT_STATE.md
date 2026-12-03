@@ -10,7 +10,7 @@ Updated: 2026-12-03
 - Card Studio: versioned tooling, fail-closed profiles, candidate backups, provenance and framing controls; live visual pilot remains unverified (`CARD_STUDIO_REVIEW.md`).
 - Card templates: standard and full-art v1 complete; sources/fixtures are in `design/cards/`.
 - Launch local game harness: `python run_play.py` from repository root.
-- `coverage.py v14`; default pack v9 / opt-in package v1; save schema v6 / compatibility 1.
+- `coverage.py v15`; default pack v9 / opt-in package v1; save schema v7 / compatibility 1.
 - PR #46 targeting: lethal focus first, then unblocked combat damage (lowest-health / clockwise ties) and public threat (`health + 2 * board_attack`) for non-lethal player damage; 2p unchanged.
 - Post-PR #46 six-seed study resolved the 4p P3 shutout; the 24-seed follow-up (`studies/SEAT_TARGETING_4P_24_SEED_2026-12-03.md`) reverses the late-seat lean (P1/P2 220/384 records, P3/P4 164/384). Results remain diagnostic because seat rotations are correlated.
 
