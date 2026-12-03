@@ -228,7 +228,9 @@ def export(records: list[dict], output: Path, experiment: str, progress: dict | 
     (output / "report.html").write_text(document, encoding="utf-8")
 
 
-def verify(directory: Path) -> int:
+def verify(directory: Path, *, workers: int = 1) -> int:
+    if type(workers) is not int or workers < 1:
+        raise CombatError("workers must be a positive integer")
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     if manifest["engine_sha256"] != engine_hash():
         raise CombatError("engine version differs; replay with the recorded revision")
@@ -283,15 +285,18 @@ def main(argv: list[str] | None = None) -> int:
     matches.add_argument("--output", type=Path, required=True)
     replay = sub.add_parser("verify", help="replay every exported encounter or match and check hashes")
     replay.add_argument("directory", type=Path)
+    replay.add_argument("--workers", type=int, default=1, help="worker processes for verification (1 = single-process)")
     args = parser.parse_args(argv)
     try:
         if args.command == "verify":
+            if type(args.workers) is not int or args.workers < 1:
+                raise CombatError("workers must be a positive integer")
             manifest = json.loads((args.directory / "manifest.json").read_text(encoding="utf-8"))
             if manifest.get("kind") == "matches":
                 from .match_batch import verify_match_export
-                print(f"Verified {verify_match_export(args.directory)} deterministic match records.")
+                print(f"Verified {verify_match_export(args.directory, workers=args.workers)} deterministic match records.")
             else:
-                print(f"Verified {verify(args.directory)} deterministic combat records.")
+                print(f"Verified {verify(args.directory, workers=args.workers)} deterministic combat records.")
         else:
             if args.output.exists():
                 raise CombatError("output already exists; choose a new directory")
