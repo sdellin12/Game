@@ -2,11 +2,10 @@
 Updated: 2026-12-03
 
 ## Current checkpoint
-- Main checkpoint: `3a60e27`; PRs #33, #36 and #37 are merged.
+- Main checkpoint: `2a1c670`; PRs #33, #36, #37, #40 and #42 are merged.
 - Combat Lab: deterministic combat batches, positive `--workers`, resumable real-engine full-match batches, report verification, replay inspector, and Desktop Combat/Full-match tabs.
-- Full-match CLI: `run_lab.py matches`; `--workers` is available on `batch`, `matches`, and `verify`, and in both Desktop tabs.
-- Main at `3a60e27`: **519 tests passed**; docs audit **0 errors** (75 documents, 105 Python sources).
-- Current audit after the study report: **0 errors** (76 documents, 105 Python sources).
+- `--workers` is available on `batch`, `matches`, and `verify`, and in both Desktop tabs. The Desktop **Verify exported report...** button accepts combat and full-match report folders.
+- PR #40 verification: **520 tests passed**. PR #42 documentation audit: **2/2 tests passed**; `audit_docs.py`: **0 errors**.
 - Match UI guide/focus flow: see `MATCH_UI_FLOW.md`.
 - Card Studio: versioned tooling, fail-closed profiles, candidate backups, provenance and framing controls; live visual pilot remains unverified (`CARD_STUDIO_REVIEW.md`).
 - Card templates: standard and full-art v1 complete; sources/fixtures are in `design/cards/`.
