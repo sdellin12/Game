@@ -173,9 +173,19 @@ reports. On checkpoint or settings mismatch, the runner rejects resume instead
 of mixing incompatible results.
 
 Use `--workers N` on `batch` (combat experiments), `matches` (full-match
-simulations), and `verify` (report replay). The default is 1; values must be
-positive. The Desktop Lab exposes the setting in both batch tabs. The verified
-216-match seat-targeting studies and their limits are documented in
+simulations), `verify` (report replay), and `study` (multi-configuration match
+studies). The default is 1; values must be positive. The Desktop Lab exposes
+the setting in both batch tabs.
+
+To run a multi-configuration full-match study (crossing player counts, decks,
+and policies) and write aggregate `study_summary.json` and `study_summary.md`
+tables into a fresh output directory, use `study` with optional `--verify`:
+
+```powershell
+py -3 run_lab.py study --players 2,3,4 --decks control,package --policies baseline,budgeted --seeds 6 --workers 8 --command-limit 4000 --verify --output lab-runs/seat-study
+```
+
+The verified 216-match seat-targeting studies and their limits are documented in
 [the post-PR #46 study report](studies/SEAT_TARGETING_216_POST_PR46_2026-12-03.md)
 (superseding [the prior `3a60e27` baseline study](studies/SEAT_TARGETING_216_2026-12-03.md)).
 
