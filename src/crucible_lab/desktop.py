@@ -84,10 +84,20 @@ def match_batch_command(checkpoint, output, control, players, deck, policy, seed
     ]
 
 
+def verify_command(directory, workers=1):
+    if directory is None or not str(directory).strip():
+        raise ValueError('Choose an exported report folder first')
+    workers_int = _parse_positive_int(workers, 'Workers')
+    return _worker_prefix() + [
+        'verify', str(directory), '--workers', str(workers_int),
+    ]
+
+
 class LabWindow:
     def __init__(self, root):
         self.root = root
         self.process = None
+        self._run_kind = None
         self.report = None
         self.closing = False
         self.root.title('The Crucible — Combat & Match Lab')
@@ -169,8 +179,12 @@ class LabWindow:
         self.cancel.pack(side='left')
         self.open_button = ttk.Button(buttons, text='Open latest report', command=self.open_report, state='disabled')
         self.open_button.pack(side='right')
-        self.inspect_button = ttk.Button(panel, text='Inspect exported combat replays...', command=self.inspect_replays)
-        self.inspect_button.pack(anchor='w', pady=(0, 8))
+        tools = ttk.Frame(panel)
+        tools.pack(fill='x', pady=(0, 8))
+        self.inspect_button = ttk.Button(tools, text='Inspect exported combat replays...', command=self.inspect_replays)
+        self.inspect_button.pack(side='left')
+        self.verify_button = ttk.Button(tools, text='Verify exported report...', command=self.verify_report)
+        self.verify_button.pack(side='left', padx=8)
         ttk.Label(panel, textvariable=self.status, wraplength=730).pack(anchor='w')
         self.log = tk.Text(panel, height=12, wrap='word', state='disabled')
         self.log.pack(fill='both', expand=True, pady=8)
@@ -190,6 +204,28 @@ class LabWindow:
                                           filetypes=[('SQLite checkpoint', '*.sqlite')])
         if path:
             self.checkpoint.set(path)
+
+    def _set_running_state(self, running, *, allow_stop=False):
+        if running:
+            for field in self.fields:
+                field.configure(state='disabled')
+            inactive = 0 if self.active_mode() == 'matches' else 1
+            self.notebook.tab(inactive, state='disabled')
+            self.start_button.configure(state='disabled')
+            self.browse.configure(state='disabled')
+            self.verify_button.configure(state='disabled')
+            self.pause.configure(state='normal' if allow_stop else 'disabled')
+            self.cancel.configure(state='normal' if allow_stop else 'disabled')
+        else:
+            for field in self.fields:
+                field.configure(state='readonly' if isinstance(field, ttk.Combobox) else 'normal')
+            self.notebook.tab(0, state='normal')
+            self.notebook.tab(1, state='normal')
+            self.start_button.configure(state='normal')
+            self.browse.configure(state='normal')
+            self.verify_button.configure(state='normal')
+            self.pause.configure(state='disabled')
+            self.cancel.configure(state='disabled')
 
     def start(self):
         if self.process:
@@ -224,6 +260,7 @@ class LabWindow:
             env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1]) + os.pathsep + env.get("PYTHONPATH", "")
             self.process = subprocess.Popen(command, stdout=log_file, stderr=subprocess.STDOUT, env=env,
                                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            self._run_kind = 'batch'
             self.temp = temp
             self.control = control
             self.output = output
@@ -236,19 +273,55 @@ class LabWindow:
                 temp.cleanup()
             messagebox.showerror('Cannot start experiment', str(exc))
             return
-        for field in self.fields:
-            field.configure(state='disabled')
-        inactive = 0 if self.active_mode() == 'matches' else 1
-        self.notebook.tab(inactive, state='disabled')
-        self.start_button.configure(state='disabled')
-        self.browse.configure(state='disabled')
-        self.pause.configure(state='normal')
-        self.cancel.configure(state='normal')
+        self._set_running_state(True, allow_stop=True)
         self.status.set('Running. Startup validates saved results before processing new jobs.')
         self.poll()
 
-    def stop(self, request):
+    def verify_report(self, directory=None):
         if self.process:
+            return
+        if directory is None:
+            directory = filedialog.askdirectory(
+                title='Choose exported report folder to verify',
+                initialdir=str(self.report.parent) if self.report else None,
+            )
+            if not directory:
+                return
+        temp = None
+        log_file = None
+        try:
+            if not str(directory).strip():
+                raise ValueError('Choose an exported report folder first')
+            target = Path(directory).expanduser().resolve()
+            workers = self.match_workers.get() if self.active_mode() == 'matches' else self.workers.get()
+            command = verify_command(target, workers=workers)
+            temp = tempfile.TemporaryDirectory(prefix='crucible-verify-')
+            log_path = Path(temp.name) / 'verify.log'
+            log_file = log_path.open('w', encoding='utf-8')
+            env = os.environ.copy()
+            env["CRUCIBLE_WORKER_LOG"] = str(log_path)
+            env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1]) + os.pathsep + env.get("PYTHONPATH", "")
+            self.process = subprocess.Popen(command, stdout=log_file, stderr=subprocess.STDOUT, env=env,
+                                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            self._run_kind = 'verify'
+            self.temp = temp
+            self.control = None
+            self.output = target
+            self.log_path = log_path
+            self.log_file = log_file
+        except (ValueError, OSError) as exc:
+            if log_file is not None:
+                log_file.close()
+            if temp is not None:
+                temp.cleanup()
+            messagebox.showerror('Cannot verify report', str(exc))
+            return
+        self._set_running_state(True, allow_stop=False)
+        self.status.set(f'Verifying exported report in {target.name}...')
+        self.poll()
+
+    def stop(self, request):
+        if self.process and self.control is not None:
             self.control.write_text(request, encoding='utf-8')
             self.status.set(f'{request.capitalize()} requested. Waiting for saved progress and report export.')
 
@@ -263,39 +336,43 @@ class LabWindow:
         if code is None:
             self.root.after(150, self.poll)
             return
+        run_kind = self._run_kind
         self.process = None
+        self._run_kind = None
         self.log_file.close()
         self.temp.cleanup()
-        import json
-        summary_path = self.output / 'summary.json'
-        try:
-            progress = json.loads(summary_path.read_text(encoding='utf-8'))['progress']
-            status_label = progress['run_status'].replace('_', ' ').capitalize()
-            if 'requested_jobs' in progress:
-                self.status.set(
-                    f"{status_label}: {progress['saved_jobs']}/{progress['requested_jobs']} saved "
-                    f"({progress['completed_matches']} finished matches); "
-                    f"{progress['pending_jobs']} pending; {progress['error_attempts']} recorded errors."
-                )
+        if run_kind == 'verify':
+            lines = [line.strip() for line in text.splitlines() if line.strip()]
+            detail = lines[-1] if lines else ''
+            if code == 0:
+                self.status.set(detail or 'Exported report verified.')
             else:
-                self.status.set(
-                    f"{status_label}: {progress['completed_combats']}/{progress['requested_combats']} completed; "
-                    f"{progress['pending_combats']} pending; {progress['error_attempts']} recorded errors."
-                )
-        except (OSError, ValueError, KeyError):
-            self.status.set(f'Runner stopped (exit {code}). See log for errors; saved jobs remain resumable.')
-        report = self.output / 'report.html'
-        if report.is_file():
-            self.report = report
-            self.open_button.configure(state='normal')
-        for field in self.fields:
-            field.configure(state='readonly' if isinstance(field, ttk.Combobox) else 'normal')
-        self.notebook.tab(0, state='normal')
-        self.notebook.tab(1, state='normal')
-        self.start_button.configure(state='normal')
-        self.browse.configure(state='normal')
-        self.pause.configure(state='disabled')
-        self.cancel.configure(state='disabled')
+                suffix = f': {detail}' if detail else ''
+                self.status.set(f'Verification failed (exit {code}){suffix}')
+        else:
+            import json
+            summary_path = self.output / 'summary.json'
+            try:
+                progress = json.loads(summary_path.read_text(encoding='utf-8'))['progress']
+                status_label = progress['run_status'].replace('_', ' ').capitalize()
+                if 'requested_jobs' in progress:
+                    self.status.set(
+                        f"{status_label}: {progress['saved_jobs']}/{progress['requested_jobs']} saved "
+                        f"({progress['completed_matches']} finished matches); "
+                        f"{progress['pending_jobs']} pending; {progress['error_attempts']} recorded errors."
+                    )
+                else:
+                    self.status.set(
+                        f"{status_label}: {progress['completed_combats']}/{progress['requested_combats']} completed; "
+                        f"{progress['pending_combats']} pending; {progress['error_attempts']} recorded errors."
+                    )
+            except (OSError, ValueError, KeyError):
+                self.status.set(f'Runner stopped (exit {code}). See log for errors; saved jobs remain resumable.')
+            report = self.output / 'report.html'
+            if report.is_file():
+                self.report = report
+                self.open_button.configure(state='normal')
+        self._set_running_state(False)
         if self.closing:
             self.root.destroy()
 
@@ -337,7 +414,11 @@ class LabWindow:
     def close(self):
         if self.process:
             self.closing = True
-            self.stop('pause')
+            if self._run_kind == 'verify':
+                self.process.terminate()
+                self.status.set('Closing after cancelling report verification.')
+            else:
+                self.stop('pause')
         else:
             self.root.destroy()
 

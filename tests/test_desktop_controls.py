@@ -133,3 +133,44 @@ class DesktopControlTests(unittest.TestCase):
                 self.assertEqual(str(window.notebook.tab(1, 'state')), 'normal')
             finally:
                 root.destroy()
+
+    def test_desktop_verify_report_valid_and_tampered(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = tk.Tk(); root.withdraw()
+            window = LabWindow(root)
+            try:
+                # Export a quick combat report and verify it via verify_report
+                window.checkpoint.set(str(Path(directory) / 'combat.sqlite'))
+                window.experiment.set('groups'); window.budget.set('1'); window.limit.set('2')
+                window.start(); self.wait(root, window)
+                combat_report = window.report
+                window.verify_report(combat_report.parent)
+                self.wait(root, window)
+                self.assertIn('Verified 2 deterministic combat records.', window.status.get())
+                self.assertEqual(window.report, combat_report)
+                self.assertEqual(str(window.verify_button['state']), 'normal')
+
+                # Export a short full-match report, verify it with workers=2, then tamper and reject
+                window.select_mode('matches')
+                window.checkpoint.set(str(Path(directory) / 'matches.sqlite'))
+                window.match_players.set('2'); window.match_deck.set('control')
+                window.match_policy.set('baseline'); window.match_seeds.set('1')
+                window.match_limit.set('2'); window.match_command_limit.set('40')
+                window.match_workers.set('2')
+                window.start(); self.wait(root, window)
+                match_dir = window.report.parent
+                window.verify_report(match_dir)
+                self.wait(root, window)
+                self.assertIn('Verified 2 deterministic match records.', window.status.get())
+
+                jsonl = match_dir / 'results.jsonl'
+                jsonl.write_text(jsonl.read_text(encoding='utf-8').replace('"commands":40', '"commands":40.0', 1), encoding='utf-8')
+                window.verify_report(match_dir)
+                self.wait(root, window)
+                self.assertIn('Verification failed (exit 2)', window.status.get())
+                self.assertEqual(str(window.start_button['state']), 'normal')
+                self.assertEqual(str(window.verify_button['state']), 'normal')
+                self.assertEqual(str(window.notebook.tab(0, 'state')), 'normal')
+                self.assertEqual(str(window.notebook.tab(1, 'state')), 'normal')
+            finally:
+                root.destroy()
