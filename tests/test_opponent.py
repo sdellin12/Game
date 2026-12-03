@@ -49,7 +49,17 @@ class OpponentTests(unittest.TestCase):
             expected=[seats[(actor_index+offset)%len(seats)] for offset in (1,2,3)]
             self.assertEqual(targets(view,card),expected)
 
-    def test_attacks_prioritize_lowest_health_even_when_not_lethal(self):
+    def test_non_lethal_attacks_prefer_open_enemy_over_blocked_scratched_enemy(self):
+        view=public_combat_view('P2',{'P1':13,'P2':30,'P3':30,'P4':30},(2,2))
+        view['battlefield'].extend([
+            {'instance_id':'p1-guard-1','controller':'P1','creature':{'attack':2,'health':3,'exhausted':False,'attack_eligible':True,'attack_used':False}},
+            {'instance_id':'p1-guard-2','controller':'P1','creature':{'attack':2,'health':3,'exhausted':False,'attack_eligible':True,'attack_used':False}},
+        ])
+        kind,args=choose_move(view)
+        self.assertEqual(kind,'declare_attacks')
+        self.assertEqual([attack['target_player'] for attack in args['attacks']],['P3','P3'])
+
+    def test_non_lethal_attacks_focus_lowest_health_when_unblocked_damage_is_tied(self):
         view=public_combat_view('P2',{'P1':13,'P2':30,'P3':30,'P4':30},(2,2))
         kind,args=choose_move(view)
         self.assertEqual(kind,'declare_attacks')
@@ -65,8 +75,16 @@ class OpponentTests(unittest.TestCase):
             self.assertEqual(kind,'declare_attacks')
             self.assertEqual(args['attacks'][0]['target_player'],expected)
 
-    def test_player_damage_prioritizes_lowest_health_before_clockwise_tie_break(self):
+    def test_non_lethal_player_damage_prioritizes_highest_threat_before_clockwise_tie_break(self):
         view=public_combat_view('P2',{'P1':2,'P2':30,'P3':30,'P4':30})
+        card={'target_kind':'player','target_relation':'enemy','steps':[{'kind':'damage','target':'$target','amount':1}]}
+        self.assertEqual(targets(view,card),['P3','P4','P1'])
+
+    def test_non_lethal_player_damage_prioritizes_enemy_with_higher_public_board_threat(self):
+        view=public_combat_view('P2',{'P1':26,'P2':30,'P3':30,'P4':30})
+        view['battlefield'].append({'instance_id':'p1-threat','controller':'P1','creature':{
+            'attack':4,'health':4,'exhausted':False,'attack_eligible':True,'attack_used':False,
+        }})
         card={'target_kind':'player','target_relation':'enemy','steps':[{'kind':'damage','target':'$target','amount':1}]}
         self.assertEqual(targets(view,card),['P1','P3','P4'])
 
@@ -80,6 +98,12 @@ class OpponentTests(unittest.TestCase):
         kind,args=choose_move(view)
         self.assertEqual(kind,'declare_attacks')
         self.assertEqual([attack['target_player'] for attack in args['attacks']],['P2','P2'])
+
+    def test_multiple_lethal_enemies_prefer_lowest_health_then_clockwise(self):
+        view=public_combat_view('P2',{'P1':3,'P2':30,'P3':4,'P4':3},(2,2))
+        kind,args=choose_move(view)
+        self.assertEqual(kind,'declare_attacks')
+        self.assertEqual([attack['target_player'] for attack in args['attacks']],['P4','P4'])
 
     def test_computer_setup_never_readies_or_redraws_for_human(self):
         s=HarnessSession(seed=SEED,bots=('P2',))

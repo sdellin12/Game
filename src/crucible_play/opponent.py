@@ -62,14 +62,58 @@ def exact_payment(view, cost):
     return None
 
 
+def _defender_counts(view):
+    counts={}
+    for obj in view.get('battlefield',()):
+        if obj.get('creature'):
+            owner=obj['controller']
+            counts[owner]=counts.get(owner,0)+1
+    return counts
+
+
+def _board_attack(view):
+    totals={}
+    for obj in view.get('battlefield',()):
+        creature=obj.get('creature')
+        if creature:
+            owner=obj['controller']
+            totals[owner]=totals.get(owner,0)+max(0,creature.get('attack',0))
+    return totals
+
+
+def _player_target_key(player, actor, seats, board_attack, incoming_damage=0):
+    pid=player['player_id']
+    health=player['health']
+    seat_distance=(seats[pid]-seats[actor])%len(seats)
+    if pid==actor:
+        return (2,health,0,seat_distance)
+    if incoming_damage>0 and health<=incoming_damage:
+        return (0,health,-board_attack.get(pid,0),seat_distance)
+    threat=health+2*board_attack.get(pid,0)
+    return (1,-threat,-board_attack.get(pid,0),seat_distance)
+
+
+def _combat_target_key(player, actor, seats, defenders, atk_vals, total_atk):
+    pid=player['player_id']
+    health=player['health']
+    seat_distance=(seats[pid]-seats[actor])%len(seats)
+    blocker_count=defenders.get(pid,0)
+    if total_atk>0 and health<=total_atk:
+        return (0,health,blocker_count,seat_distance)
+    unblocked=sum(atk_vals[blocker_count:])
+    return (1,-unblocked,health,seat_distance)
+
+
 def targets(view, card):
     actor=view['you']['player_id'];kind=card.get('target_kind');relation=card.get('target_relation','any')
     if kind is None:return [None]
     if kind=='player':
         seats={p['player_id']:i for i,p in enumerate(view['players'])}
-        actor_seat=seats[actor]
-        items=[(p['player_id'],p['player_id'],p['health']) for p in view['players'] if not p['eliminated']]
-        items.sort(key=lambda item:(item[2],(seats[item[0]]-actor_seat)%len(seats)))
+        board_attack=_board_attack(view)
+        incoming=sum(s.get('amount',0) for s in card.get('steps',()) if s.get('kind')=='damage' and s.get('target')=='$target')
+        living=[p for p in view['players'] if not p['eliminated']]
+        living.sort(key=lambda p:_player_target_key(p,actor,seats,board_attack,incoming))
+        items=[(p['player_id'],p['player_id'],p['health']) for p in living]
     elif kind=='creature':items=[(o['instance_id'],o['controller'],-o['creature']['attack']) for o in view['battlefield'] if o.get('creature')]
     elif kind=='discard':
         own=next(p for p in view['players'] if p['player_id']==actor)
@@ -182,9 +226,11 @@ def choose_move(view):
         enemies=[p for p in view['players'] if not p['eliminated'] and p['player_id']!=actor]
         if not enemies:return None
         seats={p['player_id']:i for i,p in enumerate(view['players'])}
-        actor_seat=seats[actor]
         attackers=[o for o in view['battlefield'] if o['controller']==actor and o.get('creature') and o['creature']['attack']>0 and not o['creature']['exhausted'] and o['creature']['attack_eligible'] and not o['creature']['attack_used']]
-        target=min(enemies,key=lambda p:(p['health'],(seats[p['player_id']]-actor_seat)%len(seats)))['player_id']
+        defenders=_defender_counts(view)
+        atk_vals=sorted((o['creature']['attack'] for o in attackers),reverse=True)
+        total_atk=sum(atk_vals)
+        target=min(enemies,key=lambda p:_combat_target_key(p,actor,seats,defenders,atk_vals,total_atk))['player_id']
         return 'declare_attacks',{'attacks':[{'attacker_id':o['instance_id'],'target_player':target} for o in attackers]}
     if not priority or priority['holder']!=actor:return None
     active=turn['active_player']==actor
