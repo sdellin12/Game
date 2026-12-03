@@ -23,11 +23,12 @@ Open `lab-runs/first-matrix/report.html` in a browser. It is a local standalone
 report, not a running web app. No internet connection is needed. Choose a new
 output name each time; existing results are not overwritten.
 
-Verify every exported result by replaying its pinned input. Use `--workers N`
-to verify matches in parallel (the default is one worker):
+Verify every exported result by replaying its pinned input. `verify` accepts
+`--workers N` (positive integer, default 1) for combat and match reports; replay
+verification runs in parallel for full-match reports.
 
 ```powershell
-py -3 run_lab.py verify lab-runs/first-matrix --workers 8
+py -3 run_lab.py verify lab-runs/first-matrix
 ```
 
 Resolve the worked 8-attack Breakthrough example:
