@@ -17,7 +17,7 @@ Updated: 2026-12-03
 ## Next implementation
 - Do not change targeting for the prior late-seat lean based on six seeds; the 24-seed study shows a modest early-seat advantage across all configurations. Seek more evidence before turn-order tuning.
 - For card art, validate one controlled live ComfyUI generation and framing review before any missing-art batch.
-- Budgeted policy fixes both known losses; fresh case wins 6/18 vs baseline 4/18 with one regression; live bots stay baseline.
+- Budgeted policy diagnosis (`experiments/PACKAGE_6_P4_BUDGETED_DIAGNOSIS.md`): historical `package-6/4p/P4` loss no longer reproduces on `4238f0e` (`package-5`/`package-6` tied 7/18 vs baseline); live bots stay baseline.
 - Household playtesting is deferred until the app takes shape; see `FAMILY_PLAYTEST.md`.
 
 ## Read only the relevant entry
