@@ -2,20 +2,20 @@
 Updated: 2026-12-03
 
 ## Current checkpoint
-- Main checkpoint: `2a1c670`; PRs #33, #36, #37, #40 and #42 are merged.
+- Main checkpoint: `0528c5d`; PRs #33, #36, #37, #40, #42, #45 and #46 are merged.
 - Combat Lab: deterministic combat batches, positive `--workers`, resumable real-engine full-match batches, report verification, replay inspector, and Desktop Combat/Full-match tabs.
 - `--workers` is available on `batch`, `matches`, and `verify`, and in both Desktop tabs. The Desktop **Verify exported report...** button accepts combat and full-match report folders.
-- PR #40 verification: **520 tests passed**. PR #42 documentation audit: **2/2 tests passed**; `audit_docs.py`: **0 errors**.
+- PR #46 verification: **523 tests passed**. Post-merge 216-match study: **216/216 completed and replay-verified** (`0` incomplete, `0` draws).
 - Match UI guide/focus flow: see `MATCH_UI_FLOW.md`.
 - Card Studio: versioned tooling, fail-closed profiles, candidate backups, provenance and framing controls; live visual pilot remains unverified (`CARD_STUDIO_REVIEW.md`).
 - Card templates: standard and full-art v1 complete; sources/fixtures are in `design/cards/`.
 - Launch local game harness: `python run_play.py` from repository root.
 - `coverage.py v14`; default pack v9 / opt-in package v1; save schema v6 / compatibility 1.
-- PR #37 targets the lowest-health player; equal-health ties break clockwise from the acting seat.
-- The 216-match study at `studies/SEAT_TARGETING_216_2026-12-03.md` shows four-player seat bias remains under investigation.
+- PR #46 targeting: lethal focus first, then unblocked combat damage (lowest-health / clockwise ties) and public threat (`health + 2 * board_attack`) for non-lethal player damage; 2p unchanged.
+- Post-PR #46 study (`studies/SEAT_TARGETING_216_POST_PR46_2026-12-03.md`): P3 4p shutout (`0/96`) resolved (`P1 17, P2 14, P3 31, P4 34`); 3p `package` split `6/6/6`.
 
 ## Next implementation
-- Investigate the remaining 3p/4p seat-order bias before drawing balance conclusions; the current six-seed study is diagnostic only.
+- Treat the six-seed 216-match bot study as diagnostic only; evaluate larger seed samples before any further targeting or balance tuning.
 - For card art, validate one controlled live ComfyUI generation and framing review before any missing-art batch.
 - Budgeted policy fixes both known losses; fresh case wins 6/18 vs baseline 4/18 with one regression; live bots stay baseline.
 - Household playtesting is deferred until the app takes shape; see `FAMILY_PLAYTEST.md`.
