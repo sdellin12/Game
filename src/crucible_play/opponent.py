@@ -65,7 +65,11 @@ def exact_payment(view, cost):
 def targets(view, card):
     actor=view['you']['player_id'];kind=card.get('target_kind');relation=card.get('target_relation','any')
     if kind is None:return [None]
-    if kind=='player':items=[(p['player_id'],p['player_id'],p['health']) for p in view['players'] if not p['eliminated']]
+    if kind=='player':
+        seats={p['player_id']:i for i,p in enumerate(view['players'])}
+        actor_seat=seats[actor]
+        items=[(p['player_id'],p['player_id'],p['health']) for p in view['players'] if not p['eliminated']]
+        items.sort(key=lambda item:(item[2],(seats[item[0]]-actor_seat)%len(seats)))
     elif kind=='creature':items=[(o['instance_id'],o['controller'],-o['creature']['attack']) for o in view['battlefield'] if o.get('creature')]
     elif kind=='discard':
         own=next(p for p in view['players'] if p['player_id']==actor)
@@ -74,7 +78,8 @@ def targets(view, card):
         cards=[c for c in own.get('discard',[]) if c.get('definition_key') and c['instance_id'] not in committed]
         return [c['instance_id'] for c in sorted(cards,key=lambda c:(c['kind']!='creature',c['cost']>budget,-c.get('attack',0),c['cost'],c['instance_id']))]
     else:items=[(str(e['effect_id']),e['controller'],-e['effect_id']) for e in view['chain'] if not e['resolving']]
-    options=[key for key,owner,_ in sorted(items,key=lambda x:(x[2],x[0])) if relation=='any' or (relation=='enemy' and owner!=actor) or (relation=='friendly' and owner==actor)]
+    if kind!='player':items.sort(key=lambda x:(x[2],x[0]))
+    options=[key for key,owner,_ in items if relation=='any' or (relation=='enemy' and owner!=actor) or (relation=='friendly' and owner==actor)]
     if kind=='creature' and any(s['kind'] in ('return_to_hand','exile') for s in card.get('steps',[])):
         return _zone_move_targets(view,options,exile=any(s['kind']=='exile' for s in card['steps']))
     return options
@@ -176,8 +181,11 @@ def choose_move(view):
     if priority and priority['status']=='closed' and turn['phase']=='Combat' and turn['active_player']==actor and view['combat'] is None:
         enemies=[p for p in view['players'] if not p['eliminated'] and p['player_id']!=actor]
         if not enemies:return None
-        target=min(enemies,key=lambda p:(p['health'],p['player_id']))['player_id']
-        return 'declare_attacks',{'attacks':[{'attacker_id':o['instance_id'],'target_player':target} for o in view['battlefield'] if o['controller']==actor and o.get('creature') and o['creature']['attack']>0 and not o['creature']['exhausted'] and o['creature']['attack_eligible'] and not o['creature']['attack_used']]}
+        seats={p['player_id']:i for i,p in enumerate(view['players'])}
+        actor_seat=seats[actor]
+        attackers=[o for o in view['battlefield'] if o['controller']==actor and o.get('creature') and o['creature']['attack']>0 and not o['creature']['exhausted'] and o['creature']['attack_eligible'] and not o['creature']['attack_used']]
+        target=min(enemies,key=lambda p:(p['health'],(seats[p['player_id']]-actor_seat)%len(seats)))['player_id']
+        return 'declare_attacks',{'attacks':[{'attacker_id':o['instance_id'],'target_player':target} for o in attackers]}
     if not priority or priority['holder']!=actor:return None
     active=turn['active_player']==actor
     if active and (turn['recharge'] or turn['end_requested']):return 'pass',{}
