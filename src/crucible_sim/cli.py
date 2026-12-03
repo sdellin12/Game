@@ -286,6 +286,15 @@ def main(argv: list[str] | None = None) -> int:
     replay = sub.add_parser("verify", help="replay every exported encounter or match and check hashes")
     replay.add_argument("directory", type=Path)
     replay.add_argument("--workers", type=int, default=1, help="worker processes for verification (1 = single-process)")
+    study = sub.add_parser("study", help="run a multi-config full-match study and write aggregate summaries")
+    study.add_argument("--players", default="2,3,4", help="comma-separated player counts from 2,3,4")
+    study.add_argument("--decks", default="control,package", help="comma-separated decks from control,package")
+    study.add_argument("--policies", default="baseline,budgeted", help="comma-separated policy names")
+    study.add_argument("--seeds", type=int, default=6, help="seed rotations per configuration")
+    study.add_argument("--command-limit", type=int, default=4000)
+    study.add_argument("--workers", type=int, default=1, help="worker processes for match execution and verification")
+    study.add_argument("--output", type=Path, required=True)
+    study.add_argument("--verify", action="store_true", help="deterministically replay-verify every exported configuration")
     args = parser.parse_args(argv)
     try:
         if args.command == "verify":
@@ -300,6 +309,31 @@ def main(argv: list[str] | None = None) -> int:
         else:
             if args.output.exists():
                 raise CombatError("output already exists; choose a new directory")
+            if args.command == "study":
+                from .study import (
+                    parse_decks_arg, parse_players_arg, parse_policies_arg, run_match_study,
+                )
+                summary = run_match_study(
+                    args.output,
+                    players=parse_players_arg(args.players),
+                    decks=parse_decks_arg(args.decks),
+                    policies=parse_policies_arg(args.policies),
+                    seeds=args.seeds,
+                    command_limit=args.command_limit,
+                    workers=args.workers,
+                    verify=args.verify,
+                )
+                totals = summary["totals"]
+                verified_note = (
+                    f"; verified {totals['verified_matches']}/{totals['saved_matches']}"
+                    if args.verify else ""
+                )
+                print(
+                    f"Study completed {totals['completed_matches']}/{totals['requested_matches']} "
+                    f"matches ({totals['incomplete_matches']} incomplete) across {totals['configurations']} "
+                    f"configs{verified_note}; summary: {args.output / 'study_summary.md'}"
+                )
+                return 2 if totals["failed_jobs_pending_retry"] else 0
             if args.command == "matches":
                 from .match_batch import (
                     build_match_jobs, export_match_report,
