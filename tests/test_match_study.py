@@ -519,6 +519,27 @@ class MatchStudyTests(unittest.TestCase):
             self.assertEqual(done_code, 0, stderr.getvalue())
             self.assertEqual(verify_study_export(out, workers=1), 2)
 
+            # resume=True on a nonexistent directory must fail closed without creating it
+            missing = Path(tmp) / "does-not-exist"
+            with self.assertRaisesRegex(CombatError, "does not exist"):
+                run_match_study(
+                    missing, players=(2,), decks=("control",), policies=("baseline",),
+                    seeds=1, command_limit=50, resume=True,
+                )
+            self.assertFalse(missing.exists())
+
+            # Falsified run_status (even with regenerated md/csv/html) must fail closed in verify_study_export
+            summary_path = out / "study_summary.json"
+            tampered = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertEqual(tampered["run_status"], "completed")
+            tampered["run_status"] = "paused"
+            summary_path.write_text(json.dumps(tampered, indent=2), encoding="utf-8")
+            (out / "study_summary.md").write_text(render_study_markdown(tampered), encoding="utf-8")
+            (out / "study_summary.csv").write_text(render_study_csv(tampered), encoding="utf-8", newline="\n")
+            (out / "report.html").write_text(render_study_html(tampered), encoding="utf-8", newline="\n")
+            with self.assertRaisesRegex(CombatError, "run_status"):
+                verify_study_export(out, workers=1)
+
 
 if __name__ == "__main__":
     unittest.main()

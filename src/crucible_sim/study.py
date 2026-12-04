@@ -328,11 +328,23 @@ def _export_config_report_safe(
     if not replace_existing or not config_out.exists():
         export_match_report(records, config_out, experiment, progress=progress)
         return
-    staging = config_out.parent / f".{config_out.name}.tmp-{uuid.uuid4().hex}"
+    token = uuid.uuid4().hex
+    staging = config_out.parent / f".{config_out.name}.tmp-{token}"
+    backup = config_out.parent / f".{config_out.name}.bak-{token}"
+    moved_old = False
     try:
         export_match_report(records, staging, experiment, progress=progress)
-        shutil.rmtree(config_out)
+        config_out.rename(backup)
+        moved_old = True
         staging.rename(config_out)
+        shutil.rmtree(backup, ignore_errors=True)
+    except Exception:
+        if moved_old and not config_out.exists() and backup.exists():
+            try:
+                backup.rename(config_out)
+            except OSError:
+                pass
+        raise
     finally:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
@@ -377,9 +389,9 @@ def run_match_study(
         raise CombatError("resume must be a boolean")
 
     output = Path(output)
-    if output.exists():
-        if not resume:
-            raise CombatError("output already exists; choose a new directory")
+    if resume:
+        if not output.exists():
+            raise CombatError("cannot resume study: output directory does not exist")
         _validate_resume_directory(
             output,
             players=players,
@@ -389,6 +401,8 @@ def run_match_study(
             command_limit=command_limit,
         )
     else:
+        if output.exists():
+            raise CombatError("output already exists; choose a new directory")
         output.mkdir(parents=True)
 
     seed_names = [f"match-{i}" for i in range(seeds)]
@@ -641,6 +655,7 @@ def verify_study_export(directory: Path, *, workers: int = 1) -> int:
         raise CombatError("study_summary.json must contain a non-empty rows list")
 
     seen_slugs: set[str] = set()
+    child_run_statuses: list[str] = []
     expected_agg: dict[str, dict] = {}
     total_verified = 0
 
@@ -700,6 +715,8 @@ def verify_study_export(directory: Path, *, workers: int = 1) -> int:
                 checks["requested_matches"] = cfg_progress["requested_jobs"]
             if "failed_jobs_pending_retry" in cfg_progress:
                 checks["failed_jobs_pending_retry"] = cfg_progress["failed_jobs_pending_retry"]
+            if isinstance(cfg_progress.get("run_status"), str):
+                child_run_statuses.append(cfg_progress["run_status"])
         if verified_count != cfg_summary["total_matches"]:
             raise CombatError(f"verified match count mismatch in {slug}")
         for field, expected_value in checks.items():
@@ -740,6 +757,23 @@ def verify_study_export(directory: Path, *, workers: int = 1) -> int:
         raise CombatError("study_summary.json totals do not match verified configuration summaries")
     if summary.get("aggregate_wins_by_players") != expected_agg:
         raise CombatError("study_summary.json aggregate_wins_by_players does not match verified rows")
+    if "run_status" in summary:
+        if "cancelled" in child_run_statuses:
+            expected_run_status = "cancelled"
+        elif "paused" in child_run_statuses:
+            expected_run_status = "paused"
+        elif (
+            expected_totals["saved_matches"] == expected_totals["requested_matches"]
+            and expected_totals["failed_jobs_pending_retry"] == 0
+        ):
+            expected_run_status = "completed"
+        else:
+            expected_run_status = "incomplete"
+        if summary["run_status"] != expected_run_status:
+            raise CombatError(
+                f"study_summary.json run_status {summary['run_status']!r} does not match "
+                f"verified configuration progress ({expected_run_status!r})"
+            )
 
     md_path = directory / "study_summary.md"
     if not md_path.is_file():
