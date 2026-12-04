@@ -178,8 +178,9 @@ studies). The default is 1; values must be positive. The Desktop Lab exposes
 the setting in both batch tabs.
 
 To run a multi-configuration full-match study (crossing player counts, decks,
-and policies) and write aggregate `study_summary.json` and `study_summary.md`
-tables into a fresh output directory, use `study` with optional `--verify`:
+and policies) and write aggregate `study_summary.json`, `study_summary.md`,
+`study_summary.csv`, and standalone `report.html` into a fresh output directory,
+use `study` with optional `--verify`:
 
 ```powershell
 py -3 run_lab.py study --players 2,3,4 --decks control,package --policies baseline,budgeted --seeds 6 --workers 8 --command-limit 4000 --verify --output lab-runs/seat-study
