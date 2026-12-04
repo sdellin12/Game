@@ -12,7 +12,7 @@ class DesktopTests(unittest.TestCase):
         command = study_command(
             'study output', players='2,3', decks='control,package',
             policies='baseline,budgeted', seeds='4', command_limit='250',
-            workers='3', verify=True,
+            workers='3', verify=True, control_file='control.txt', resume=True,
         )
         self.assertEqual(command[1:3], ['-u', '-m'])
         self.assertEqual(command[3:5], ['crucible_sim.cli', 'study'])
@@ -20,9 +20,10 @@ class DesktopTests(unittest.TestCase):
             ('--players', '2,3'), ('--decks', 'control,package'),
             ('--policies', 'baseline,budgeted'), ('--seeds', '4'),
             ('--command-limit', '250'), ('--workers', '3'),
-            ('--output', 'study output'),
+            ('--output', 'study output'), ('--control-file', 'control.txt'),
         ]:
             self.assertEqual(command[command.index(option) + 1], value)
+        self.assertIn('--resume', command)
         self.assertIn('--verify', command)
 
     def test_study_command_rejects_invalid_values(self):
@@ -31,6 +32,7 @@ class DesktopTests(unittest.TestCase):
             ('output', ''), ('players', ''), ('players', '2,2'), ('players', '5'),
             ('decks', 'unknown'), ('policies', 'bogus'), ('seeds', 0),
             ('command_limit', 0), ('workers', 0), ('verify', 'yes'),
+            ('resume', 'yes'), ('control_file', '   '),
         ]:
             kwargs = dict(valid)
             kwargs[field] = value

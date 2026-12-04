@@ -151,8 +151,8 @@ class DesktopControlTests(unittest.TestCase):
                 window.study_workers.set('1')
                 window.study_verify.set(True)
                 window.start()
-                self.assertEqual(str(window.pause['state']), 'disabled')
-                self.assertEqual(str(window.cancel['state']), 'disabled')
+                self.assertEqual(str(window.pause['state']), 'normal')
+                self.assertEqual(str(window.cancel['state']), 'normal')
                 self.wait(root, window)
                 self.assertEqual(window.start_button['text'], 'Run study')
                 self.assertTrue((Path(directory) / 'study-output' / 'study_summary.json').is_file())
@@ -165,6 +165,53 @@ class DesktopControlTests(unittest.TestCase):
                 window.verify_report(Path(directory) / 'study-output')
                 self.wait(root, window)
                 self.assertIn('Verified 2 deterministic study match records.', window.status.get())
+            finally:
+                root.destroy()
+
+    def test_desktop_study_pause_and_resume_to_completion(self):
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            root = tk.Tk(); root.withdraw()
+            window = LabWindow(root)
+            try:
+                out = Path(directory) / 'paused-study'
+                window.select_mode('study')
+                window.study_output.set(str(out))
+                window.study_players.set('2')
+                window.study_decks.set('control,package')
+                window.study_policies.set('baseline')
+                window.study_seeds.set('1')
+                window.study_command_limit.set('40')
+                window.study_workers.set('1')
+                window.study_verify.set(True)
+
+                # Reject Resume on a nonexistent study folder before spawning any child process
+                window.study_resume.set(True)
+                with patch('crucible_lab.desktop.messagebox.showerror') as error:
+                    window.start()
+                    error.assert_called_once()
+                    self.assertIsNone(window.process)
+                self.assertFalse(out.exists())
+
+                # Start fresh study and immediately request Pause cooperatively
+                window.study_resume.set(False)
+                window.start()
+                self.assertIsNotNone(window.control)
+                window.stop('pause')
+                self.wait(root, window)
+                paused_summary = json.loads((out / 'study_summary.json').read_text(encoding='utf-8'))
+                self.assertEqual(paused_summary['run_status'], 'paused')
+                self.assertIn('Study paused:', window.status.get())
+
+                # Resume the paused study folder cleanly to completion
+                window.study_resume.set(True)
+                window.start()
+                self.wait(root, window)
+                done_summary = json.loads((out / 'study_summary.json').read_text(encoding='utf-8'))
+                self.assertEqual(done_summary['run_status'], 'completed')
+                self.assertEqual(done_summary['totals']['saved_matches'], 4)
+                self.assertEqual(done_summary['totals']['verified_matches'], 4)
+                self.assertIn('Study completed: 4/4 matches saved', window.status.get())
             finally:
                 root.destroy()
 
