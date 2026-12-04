@@ -540,6 +540,20 @@ class MatchStudyTests(unittest.TestCase):
             with self.assertRaisesRegex(CombatError, "run_status"):
                 verify_study_export(out, workers=1)
 
+            # Mutating BOTH child progress.run_status and aggregate run_status on a completed child must also fail closed
+            child_summary_path = out / "p2-control-baseline" / "summary.json"
+            child_summary = json.loads(child_summary_path.read_text(encoding="utf-8"))
+            child_summary["progress"]["run_status"] = "paused"
+            child_summary_path.write_text(json.dumps(child_summary, indent=2), encoding="utf-8")
+            with self.assertRaisesRegex(CombatError, "contradicts completed progress"):
+                verify_study_export(out, workers=1)
+
+            # Invalid child run_status string must also fail closed
+            child_summary["progress"]["run_status"] = "bogus"
+            child_summary_path.write_text(json.dumps(child_summary, indent=2), encoding="utf-8")
+            with self.assertRaisesRegex(CombatError, "invalid child run_status"):
+                verify_study_export(out, workers=1)
+
 
 if __name__ == "__main__":
     unittest.main()

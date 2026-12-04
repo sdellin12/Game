@@ -715,8 +715,24 @@ def verify_study_export(directory: Path, *, workers: int = 1) -> int:
                 checks["requested_matches"] = cfg_progress["requested_jobs"]
             if "failed_jobs_pending_retry" in cfg_progress:
                 checks["failed_jobs_pending_retry"] = cfg_progress["failed_jobs_pending_retry"]
-            if isinstance(cfg_progress.get("run_status"), str):
-                child_run_statuses.append(cfg_progress["run_status"])
+            if "run_status" in cfg_progress:
+                child_status = cfg_progress["run_status"]
+                if child_status not in VALID_STUDY_RUN_STATUSES:
+                    raise CombatError(f"invalid child run_status in {slug}: {child_status!r}")
+                req_jobs = cfg_progress.get("requested_jobs", row["requested_matches"])
+                failed_jobs = cfg_progress.get("failed_jobs_pending_retry", row["failed_jobs_pending_retry"])
+                if "pending_jobs" in cfg_progress and cfg_progress["pending_jobs"] != req_jobs - verified_count:
+                    raise CombatError(f"child pending_jobs mismatch in {slug}")
+                child_done = verified_count == req_jobs and failed_jobs == 0
+                if child_done and child_status != "completed":
+                    raise CombatError(
+                        f"child run_status {child_status!r} in {slug} contradicts completed progress"
+                    )
+                if not child_done and child_status == "completed":
+                    raise CombatError(
+                        f"child run_status 'completed' in {slug} contradicts incomplete progress"
+                    )
+                child_run_statuses.append(child_status)
         if verified_count != cfg_summary["total_matches"]:
             raise CombatError(f"verified match count mismatch in {slug}")
         for field, expected_value in checks.items():
