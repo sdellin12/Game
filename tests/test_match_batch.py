@@ -142,7 +142,12 @@ class RealMatchBatchTests(unittest.TestCase):
 
     def test_invalid_workers_rejected_and_windows_boundary_caps_safely(self):
         from concurrent.futures import Future
-        from crucible_sim.match_batch import _execute_match_job
+        from crucible_sim.match_batch import _execute_match_job, _platform_max_workers
+
+        # Isolate the platform branch: do not instantiate pathlib.Path while
+        # patching os.name, because that mutates the shared stdlib os module.
+        with patch("crucible_sim.match_batch.os.name", "nt"):
+            self.assertEqual(_platform_max_workers(), 61)
 
         jobs = build_match_jobs(players=2, seeds=["w0"], deck="control", policy="baseline", command_limit=40)
         with tempfile.TemporaryDirectory() as tmp:
@@ -176,7 +181,7 @@ class RealMatchBatchTests(unittest.TestCase):
             cap_ckpt = root / "cap62.sqlite"
             stub_eval = lambda **kwargs: {"status": "completed", "winner": "P1", "commands": 1}
             with (
-                patch("crucible_sim.match_batch.os.name", "nt"),
+                patch("crucible_sim.match_batch._platform_max_workers", return_value=61),
                 patch("crucible_sim.match_batch.ProcessPoolExecutor", RecordingPool),
                 patch("crucible_sim.match_batch.evaluate_game", side_effect=stub_eval),
             ):
@@ -379,7 +384,7 @@ class RealMatchBatchTests(unittest.TestCase):
                 many_records = run_match_batch(root / "many.sqlite", many_jobs, limit=64, workers=1)
                 export_match_report(many_records, many_out, "cap-verify-test")
                 with (
-                    patch("crucible_sim.match_batch.os.name", "nt"),
+                    patch("crucible_sim.match_batch._platform_max_workers", return_value=61),
                     patch("crucible_sim.match_batch.ProcessPoolExecutor", RecordingPool),
                 ):
                     self.assertEqual(verify_match_export(many_out, workers=62), 64)
