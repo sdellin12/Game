@@ -93,6 +93,34 @@ def verify_command(directory, workers=1):
     ]
 
 
+def study_command(output, players='2,3,4', decks='control,package', policies='baseline,budgeted',
+                  seeds=6, command_limit=4000, workers=1, verify=True):
+    if output is None or not str(output).strip():
+        raise ValueError('Choose a new study output folder')
+    if type(verify) is not bool:
+        raise ValueError('Verify must be enabled or disabled')
+    from crucible_core import CombatError
+    from crucible_sim.study import parse_decks_arg, parse_players_arg, parse_policies_arg
+    try:
+        players_arg = ','.join(str(value) for value in parse_players_arg(str(players)))
+        decks_arg = ','.join(parse_decks_arg(str(decks)))
+        policies_arg = ','.join(parse_policies_arg(str(policies)))
+    except CombatError as exc:
+        raise ValueError(str(exc)) from exc
+    seeds_int = _parse_positive_int(seeds, 'Seeds')
+    command_limit_int = _parse_positive_int(command_limit, 'Command limit')
+    workers_int = _parse_positive_int(workers, 'Workers')
+    command = _worker_prefix() + [
+        'study', '--players', players_arg, '--decks', decks_arg,
+        '--policies', policies_arg, '--seeds', str(seeds_int),
+        '--command-limit', str(command_limit_int), '--workers', str(workers_int),
+        '--output', str(output),
+    ]
+    if verify:
+        command.append('--verify')
+    return command
+
+
 class LabWindow:
     def __init__(self, root):
         self.root = root
@@ -116,6 +144,14 @@ class LabWindow:
         self.match_limit = tk.StringVar(value='10')
         self.match_command_limit = tk.StringVar(value='4000')
         self.match_workers = tk.StringVar(value='1')
+        self.study_players = tk.StringVar(value='2,3,4')
+        self.study_decks = tk.StringVar(value='control,package')
+        self.study_policies = tk.StringVar(value='baseline,budgeted')
+        self.study_seeds = tk.StringVar(value='6')
+        self.study_command_limit = tk.StringVar(value='4000')
+        self.study_workers = tk.StringVar(value='1')
+        self.study_verify = tk.BooleanVar(value=True)
+        self.study_output = tk.StringVar()
         self.checkpoint = tk.StringVar()
         self.status = tk.StringVar(value='Choose a checkpoint, then Run / Resume.')
         panel = ttk.Frame(root, padding=16)
@@ -159,7 +195,33 @@ class LabWindow:
             self.fields.append(field)
         self.match_tab.columnconfigure(1, weight=1)
 
+        self.study_tab = ttk.Frame(self.notebook, padding=10)
+        self.notebook.add(self.study_tab, text='Multi-config study')
+        for row, (label, variable) in enumerate([
+            ('Players (comma-separated)', self.study_players),
+            ('Decks (comma-separated)', self.study_decks),
+            ('Policies (comma-separated)', self.study_policies),
+            ('Seeds (rotations per configuration)', self.study_seeds),
+            ('Command limit', self.study_command_limit),
+            ('Workers', self.study_workers),
+        ]):
+            ttk.Label(self.study_tab, text=label).grid(row=row, column=0, sticky='w', pady=3)
+            field = ttk.Entry(self.study_tab, textvariable=variable)
+            field.grid(row=row, column=1, sticky='ew', padx=10)
+            self.fields.append(field)
+        self.study_verify_check = ttk.Checkbutton(self.study_tab, text='Verify each configuration after the run', variable=self.study_verify)
+        self.study_verify_check.grid(row=6, column=1, sticky='w', padx=10, pady=3)
+        self.fields.append(self.study_verify_check)
+        ttk.Label(self.study_tab, text='New output folder').grid(row=7, column=0, sticky='w', pady=3)
+        self.study_output_entry = ttk.Entry(self.study_tab, textvariable=self.study_output)
+        self.study_output_entry.grid(row=7, column=1, sticky='ew', padx=10)
+        self.fields.append(self.study_output_entry)
+        self.study_browse = ttk.Button(self.study_tab, text='Choose…', command=self.choose_study_output)
+        self.study_browse.grid(row=7, column=2)
+        self.study_tab.columnconfigure(1, weight=1)
+
         ckpt_frame = ttk.Frame(panel)
+        self.ckpt_frame = ckpt_frame
         ckpt_frame.pack(fill='x')
         ttk.Label(ckpt_frame, text='Checkpoint').grid(row=0, column=0, sticky='w')
         field = ttk.Entry(ckpt_frame, textvariable=self.checkpoint, width=58)
@@ -168,6 +230,7 @@ class LabWindow:
         self.browse = ttk.Button(ckpt_frame, text='Choose…', command=self.choose)
         self.browse.grid(row=0, column=2)
         ckpt_frame.columnconfigure(1, weight=1)
+        self.notebook.bind('<<NotebookTabChanged>>', self._sync_mode_widgets)
 
         buttons = ttk.Frame(panel)
         buttons.pack(fill='x', pady=12)
@@ -189,14 +252,27 @@ class LabWindow:
         self.log = tk.Text(panel, height=12, wrap='word', state='disabled')
         self.log.pack(fill='both', expand=True, pady=8)
         root.protocol('WM_DELETE_WINDOW', self.close)
+        self._sync_mode_widgets()
 
     def active_mode(self):
-        return 'matches' if self.notebook.index(self.notebook.select()) == 1 else 'combat'
+        return ('combat', 'matches', 'study')[self.notebook.index(self.notebook.select())]
 
     def select_mode(self, mode):
-        if mode not in ('combat', 'matches'):
-            raise ValueError('Mode must be combat or matches')
-        self.notebook.select(1 if mode == 'matches' else 0)
+        modes = ('combat', 'matches', 'study')
+        if mode not in modes:
+            raise ValueError('Mode must be combat, matches, or study')
+        self.notebook.select(modes.index(mode))
+        self._sync_mode_widgets()
+
+    def _sync_mode_widgets(self, _event=None):
+        if not hasattr(self, 'ckpt_frame'):
+            return
+        study_mode = self.active_mode() == 'study'
+        self.start_button.configure(text='Run study' if study_mode else 'Run / Resume')
+        if study_mode:
+            self.ckpt_frame.pack_forget()
+        elif not self.ckpt_frame.winfo_manager():
+            self.ckpt_frame.pack(fill='x', before=self.start_button.master)
 
     def choose(self):
         path = filedialog.asksaveasfilename(title='Choose existing checkpoint to resume, or name a new one',
@@ -205,24 +281,33 @@ class LabWindow:
         if path:
             self.checkpoint.set(path)
 
+    def choose_study_output(self):
+        path = filedialog.askdirectory(title='Choose a new study output folder', mustexist=False)
+        if path:
+            self.study_output.set(path)
+
     def _set_running_state(self, running, *, allow_stop=False):
         if running:
             for field in self.fields:
                 field.configure(state='disabled')
-            inactive = 0 if self.active_mode() == 'matches' else 1
-            self.notebook.tab(inactive, state='disabled')
+            active = self.notebook.index(self.notebook.select())
+            for index in range(self.notebook.index('end')):
+                if index != active:
+                    self.notebook.tab(index, state='disabled')
             self.start_button.configure(state='disabled')
             self.browse.configure(state='disabled')
+            self.study_browse.configure(state='disabled')
             self.verify_button.configure(state='disabled')
             self.pause.configure(state='normal' if allow_stop else 'disabled')
             self.cancel.configure(state='normal' if allow_stop else 'disabled')
         else:
             for field in self.fields:
                 field.configure(state='readonly' if isinstance(field, ttk.Combobox) else 'normal')
-            self.notebook.tab(0, state='normal')
-            self.notebook.tab(1, state='normal')
+            for index in range(self.notebook.index('end')):
+                self.notebook.tab(index, state='normal')
             self.start_button.configure(state='normal')
             self.browse.configure(state='normal')
+            self.study_browse.configure(state='normal')
             self.verify_button.configure(state='normal')
             self.pause.configure(state='disabled')
             self.cancel.configure(state='disabled')
@@ -233,13 +318,25 @@ class LabWindow:
         temp = None
         log_file = None
         try:
-            if not self.checkpoint.get().strip():
-                raise ValueError('Choose a checkpoint file first')
-            checkpoint = Path(self.checkpoint.get()).expanduser().resolve()
             temp = tempfile.TemporaryDirectory(prefix='crucible-control-')
             control = Path(temp.name) / 'control.txt'
-            output = checkpoint.parent / 'reports' / uuid.uuid4().hex
             mode = self.active_mode()
+            if mode == 'study':
+                if not self.study_output.get().strip():
+                    raise ValueError('Choose a new study output folder first')
+                output = Path(self.study_output.get()).expanduser().resolve()
+                if output.exists():
+                    raise ValueError('Study output folder already exists; choose a new folder')
+                command = study_command(
+                    output, self.study_players.get(), self.study_decks.get(), self.study_policies.get(),
+                    self.study_seeds.get(), self.study_command_limit.get(), self.study_workers.get(),
+                    self.study_verify.get(),
+                )
+            else:
+                if not self.checkpoint.get().strip():
+                    raise ValueError('Choose a checkpoint file first')
+                checkpoint = Path(self.checkpoint.get()).expanduser().resolve()
+                output = checkpoint.parent / 'reports' / uuid.uuid4().hex
             if mode == 'matches':
                 command = match_batch_command(
                     checkpoint, output, control,
@@ -247,7 +344,7 @@ class LabWindow:
                     self.match_seeds.get(), self.match_limit.get(),
                     self.match_command_limit.get(), self.match_workers.get(),
                 )
-            else:
+            elif mode == 'combat':
                 command = batch_command(
                     checkpoint, output, control,
                     self.experiment.get(), self.budget.get(), self.limit.get(),
@@ -260,9 +357,9 @@ class LabWindow:
             env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1]) + os.pathsep + env.get("PYTHONPATH", "")
             self.process = subprocess.Popen(command, stdout=log_file, stderr=subprocess.STDOUT, env=env,
                                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            self._run_kind = 'batch'
+            self._run_kind = mode
             self.temp = temp
-            self.control = control
+            self.control = None if mode == 'study' else control
             self.output = output
             self.log_path = log_path
             self.log_file = log_file
@@ -273,8 +370,8 @@ class LabWindow:
                 temp.cleanup()
             messagebox.showerror('Cannot start experiment', str(exc))
             return
-        self._set_running_state(True, allow_stop=True)
-        self.status.set('Running. Startup validates saved results before processing new jobs.')
+        self._set_running_state(True, allow_stop=mode != 'study')
+        self.status.set('Running multi-config study...' if mode == 'study' else 'Running. Startup validates saved results before processing new jobs.')
         self.poll()
 
     def verify_report(self, directory=None):
@@ -293,7 +390,7 @@ class LabWindow:
             if not str(directory).strip():
                 raise ValueError('Choose an exported report folder first')
             target = Path(directory).expanduser().resolve()
-            workers = self.match_workers.get() if self.active_mode() == 'matches' else self.workers.get()
+            workers = self._active_workers()
             command = verify_command(target, workers=workers)
             temp = tempfile.TemporaryDirectory(prefix='crucible-verify-')
             log_path = Path(temp.name) / 'verify.log'
@@ -325,6 +422,13 @@ class LabWindow:
             self.control.write_text(request, encoding='utf-8')
             self.status.set(f'{request.capitalize()} requested. Waiting for saved progress and report export.')
 
+    def _active_workers(self):
+        return {
+            'combat': self.workers.get(),
+            'matches': self.match_workers.get(),
+            'study': self.study_workers.get(),
+        }[self.active_mode()]
+
     def poll(self):
         text = self.log_path.read_text(encoding='utf-8', errors='replace')
         self.log.configure(state='normal')
@@ -349,6 +453,27 @@ class LabWindow:
             else:
                 suffix = f': {detail}' if detail else ''
                 self.status.set(f'Verification failed (exit {code}){suffix}')
+        elif run_kind == 'study':
+            import json
+            summary_path = self.output / 'study_summary.json'
+            try:
+                summary = json.loads(summary_path.read_text(encoding='utf-8'))
+                totals = summary['totals']
+                status = (
+                    f"Study finished: {totals['saved_matches']}/{totals['requested_matches']} matches saved; "
+                    f"{totals['completed_matches']} completed, {totals['incomplete_matches']} incomplete."
+                )
+                if totals.get('verified_matches') is not None:
+                    status += f" Verified {totals['verified_matches']}/{totals['saved_matches']}."
+                self.status.set(status)
+            except (OSError, ValueError, KeyError, TypeError):
+                self.status.set(f'Runner stopped (exit {code}). See log for errors.')
+            report = self.output / 'report.html'
+            if not report.is_file():
+                report = self.output / 'study_summary.md'
+            if report.is_file():
+                self.report = report
+                self.open_button.configure(state='normal')
         else:
             import json
             summary_path = self.output / 'summary.json'
@@ -382,7 +507,7 @@ class LabWindow:
         if not directory:
             return
         try:
-            raw_workers = self.match_workers.get() if self.active_mode() == 'matches' else self.workers.get()
+            raw_workers = self._active_workers()
             workers = _parse_positive_int(raw_workers, 'Workers')
         except ValueError as exc:
             messagebox.showerror('Cannot inspect replays', str(exc))
@@ -426,6 +551,8 @@ class LabWindow:
             if self._run_kind == 'verify':
                 self.process.terminate()
                 self.status.set('Closing after cancelling report verification.')
+            elif self._run_kind == 'study':
+                self.status.set('Closing after the multi-config study finishes and exports its report.')
             else:
                 self.stop('pause')
         else:

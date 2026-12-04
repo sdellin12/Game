@@ -3,11 +3,40 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from crucible_lab.desktop import batch_command, match_batch_command, verify_command
+from crucible_lab.desktop import batch_command, match_batch_command, study_command, verify_command
 from crucible_sim.cli import verify
 from crucible_sim.match_batch import verify_match_export
 
 class DesktopTests(unittest.TestCase):
+    def test_study_command_builds_validated_multi_config_invocation(self):
+        command = study_command(
+            'study output', players='2,3', decks='control,package',
+            policies='baseline,budgeted', seeds='4', command_limit='250',
+            workers='3', verify=True,
+        )
+        self.assertEqual(command[1:3], ['-u', '-m'])
+        self.assertEqual(command[3:5], ['crucible_sim.cli', 'study'])
+        for option, value in [
+            ('--players', '2,3'), ('--decks', 'control,package'),
+            ('--policies', 'baseline,budgeted'), ('--seeds', '4'),
+            ('--command-limit', '250'), ('--workers', '3'),
+            ('--output', 'study output'),
+        ]:
+            self.assertEqual(command[command.index(option) + 1], value)
+        self.assertIn('--verify', command)
+
+    def test_study_command_rejects_invalid_values(self):
+        valid = dict(output='out', players='2', decks='control', policies='baseline', seeds=1)
+        for field, value in [
+            ('output', ''), ('players', ''), ('players', '2,2'), ('players', '5'),
+            ('decks', 'unknown'), ('policies', 'bogus'), ('seeds', 0),
+            ('command_limit', 0), ('workers', 0), ('verify', 'yes'),
+        ]:
+            kwargs = dict(valid)
+            kwargs[field] = value
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                study_command(**kwargs)
+
     def test_child_command_exports_from_path_with_spaces(self):
         with tempfile.TemporaryDirectory(prefix='crucible desktop ') as directory:
             root = Path(directory)

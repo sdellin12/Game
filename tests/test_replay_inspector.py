@@ -6,6 +6,7 @@ from pathlib import Path
 from crucible_sim.cli import export, run_scenario
 from crucible_sim.groups import group_scenarios
 from crucible_sim.match_batch import build_match_jobs, export_match_report, run_match_batch
+from crucible_sim.study import run_match_study
 from crucible_core import CombatError
 from crucible_lab.replay import (
     ReplayWindow,
@@ -17,6 +18,29 @@ from crucible_lab.replay import (
 )
 
 class ReplayTests(unittest.TestCase):
+    def test_verified_study_load_annotates_config_and_rejects_tampering(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'study'
+            run_match_study(
+                output, players=(2,), decks=('control',), policies=('baseline',),
+                seeds=1, command_limit=40, verify=True,
+            )
+            child_results = output / 'p2-control-baseline' / 'results.jsonl'
+            original = child_results.read_bytes()
+            records = load_replays(output, workers=1)
+            self.assertEqual(len(records), 2)
+            self.assertTrue(all(record['study_config_slug'] == 'p2-control-baseline' for record in records))
+            self.assertIn('p2-control-baseline', replay_label(records[0]))
+            self.assertIn('p2-control-baseline', replay_search_text(records[0]))
+            self.assertIn('p2-control-baseline', replay_text(records[0]))
+            self.assertEqual(child_results.read_bytes(), original)
+
+            record = json.loads(original.decode('utf-8').splitlines()[0])
+            record['result_hash'] = 'tampered'
+            child_results.write_text(json.dumps(record) + '\n' + '\n'.join(original.decode('utf-8').splitlines()[1:]) + '\n', encoding='utf-8')
+            with self.assertRaises(CombatError):
+                load_replays(output, workers=1)
+
     def test_verified_load_and_tampered_result_rejected(self):
         records = [run_scenario(s) for s in list(group_scenarios(1))[:2]]
         with tempfile.TemporaryDirectory() as directory:

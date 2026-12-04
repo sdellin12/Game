@@ -251,9 +251,10 @@ From the checkout:
 py -3 run_desktop.py
 ```
 
-Requires Python with Tkinter. The window has **Combat batch** and **Full-match
-batch** tabs. In Combat batch, choose matrix or groups, budget, batch size and
-worker count. In Full-match batch, set player count, deck, policy, seed
+Requires Python with Tkinter. The window has **Combat batch**, **Full-match
+batch**, and **Multi-config study** tabs. In Combat batch, choose matrix or
+groups, budget, batch size and worker count. In Full-match batch, set player
+count, deck, policy, seed
 rotations, batch size, worker count and checkpoint. Both tabs use a new
 `.sqlite` checkpoint or an existing matching checkpoint. Click Run / Resume.
 Results go into a fresh
@@ -265,12 +266,21 @@ Startup validation and export can take time before a stop request is honored.
 Use one window/process per checkpoint. The packaged entry point is `crucible-lab`
 after installation; a standalone Windows executable is not built yet.
 
-To replay-check an exported report, click **Verify exported report...** in either
-tab and choose its report folder. Choose the Combat batch tab to use its
-**Workers** value, or the Full-match batch tab to use that tab's **Workers**
-value. Verification runs in the background; progress and the final result appear
-in the window log and status line. The same button accepts combat and full-match
-report folders. Verification cannot be paused; closing the window cancels it.
+In **Multi-config study**, enter comma-separated player counts, decks and
+policies, then choose seeds per configuration, command limit, worker count, a
+fresh output folder and whether to replay-verify each configuration after it
+runs. Click **Run study** to start the study. The tab writes aggregate
+`study_summary.json`, Markdown and CSV summaries, and `report.html` to the chosen
+folder; **Open latest report** opens the HTML report. Studies do not support
+pause or cancel. Closing the window waits for the study and report export to
+finish. This workflow does not use a checkpoint.
+
+To replay-check an exported report, click **Verify exported report...** in any
+tab and choose its report folder. The Combat batch, Full-match batch, or
+Multi-config study tab selects the **Workers** value to use. Verification runs
+in the background; progress and the final result appear in the window log
+and status line. The same button accepts combat, full-match, and multi-config
+study folders. Verification cannot be paused; closing the window cancels it.
 
 ## Comparison summaries and desktop review
 summary.json and report.html now group identical public starting boards and
@@ -281,23 +291,26 @@ in JSON links a row to full inputs/results in results.jsonl. Ranges are separate
 extrema and may not occur together. Counts are enumerated choices, not independent
 trials or policy probabilities. Partial reports cover only jobs already completed.
 
-Desktop controls share run, pause/cancel, resume, and report-opening behavior
-across both tabs. Full-match simulations use the match batch runner and are
-separate from the combat replay inspector described below.
+Desktop controls share report-opening behavior; combat and full-match batches
+also support pause/cancel and resume. Full-match simulations use the match batch
+runner and are separate from the combat replay inspector described below.
 
 ## Replay inspector
 
-Click **Inspect exported replays...** and choose a report directory (either a
-combat encounter report or a full-match batch report). Loading recomputes and
-verifies its records against the current engine before opening, using the active
-tab's **Workers** value. Verification runs in a background thread so the desktop
-remains responsive. For combat reports, search by scenario name or job ID and
+Click **Inspect exported replays...** and choose a report directory (a combat
+encounter report, full-match batch report, or multi-config study folder).
+Loading recomputes and verifies its records against the current engine before
+opening, using the active tab's **Workers** value; choose Multi-config study for
+study folders. Verification runs in a background thread so the desktop remains
+responsive. For combat reports, search by scenario name or job ID and
 inspect public before/after boards, declarations and simultaneous damage
 calculations. For full-match reports, search by seed, seat, deck, policy, winner
 or job ID and inspect verified public match outcomes, turn/command counts,
-package metrics and provenance hashes (no private hands or deck order). A
-mismatched engine or altered record is rejected. This inspector is not a
-turn-by-turn match log; data is loaded into memory.
+package metrics and provenance hashes (no private hands or deck order). Study
+matches include their configuration slug in the label and search text; study
+source result files are not modified. A mismatched engine or altered record is
+rejected. This inspector is not a turn-by-turn match log; data is loaded into
+memory.
 
 ## Portable Windows app
 
