@@ -2,11 +2,12 @@
 .SYNOPSIS
     Zero-token-idle GitHub poller for Codex on SD_Desktop.
 .DESCRIPTION
-    Checks sdellin12/Game via the gh CLI for actionable Codex work (structured
-    verdicts on codex/* PRs, antigravity/* PRs needing review on their current
-    head, unblocked ready-for-agent issues, or explicit Next-for-Codex handoffs
-    on Issue #75). Exits 0 silently with zero repo writes and zero LLM tokens
-    when idle or unchanged.
+    Checks sdellin12/Game via the gh CLI for actionable Codex work (cross-agent
+    structured verdicts on codex/* PRs, antigravity/* PRs needing review on their
+    current head, unblocked ready-for-agent issues, or explicit Next-for-Codex
+    handoffs on Issue #75). Holds an exclusive OS file lock for the entire run
+    (no stale-lock race) and exits 0 silently with zero repo writes and zero LLM
+    tokens when idle or unchanged.
 .EXAMPLE
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\codex_poll.ps1 -DryRun
 .EXAMPLE
@@ -55,53 +56,23 @@ function Get-Sha256 {
     }
 }
 
-function Try-AcquireLock {
+function Acquire-ExclusiveLock {
     param([string]$Path)
-    for ($attempt = 0; $attempt -lt 2; $attempt++) {
-        try {
-            $stream = [System.IO.File]::Open(
-                $Path,
-                [System.IO.FileMode]::CreateNew,
-                [System.IO.FileAccess]::Write,
-                [System.IO.FileShare]::None
-            )
-            try {
-                $payload = [System.Text.Encoding]::ASCII.GetBytes("$PID")
-                $stream.Write($payload, 0, $payload.Length)
-                $stream.Flush()
-            } finally {
-                $stream.Dispose()
-            }
-            return $true
-        } catch [System.IO.IOException] {
-            # Lock exists: inspect owner PID before ever treating it as stale.
-            $existingRaw = ""
-            try {
-                $existingRaw = (Get-Content -Path $Path -Raw -ErrorAction Stop).Trim()
-            } catch {
-                $existingRaw = ""
-            }
-            $existingPid = 0
-            if ([int]::TryParse($existingRaw, [ref]$existingPid) -and $existingPid -gt 0) {
-                $proc = Get-Process -Id $existingPid -ErrorAction SilentlyContinue
-                if ($null -ne $proc) {
-                    return $false
-                }
-            } else {
-                # Unreadable/empty lock: wait until at least 5 minutes old before clearing.
-                try {
-                    $age = (Get-Date) - (Get-Item -Path $Path -ErrorAction Stop).LastWriteTime
-                    if ($age.TotalMinutes -lt 5) {
-                        return $false
-                    }
-                } catch {
-                    return $false
-                }
-            }
-            Remove-Item -Path $Path -Force -ErrorAction SilentlyContinue
-        }
+    try {
+        $stream = [System.IO.File]::Open(
+            $Path,
+            [System.IO.FileMode]::OpenOrCreate,
+            [System.IO.FileAccess]::ReadWrite,
+            [System.IO.FileShare]::None
+        )
+        $stream.SetLength(0)
+        $payload = [System.Text.Encoding]::ASCII.GetBytes("$PID")
+        $stream.Write($payload, 0, $payload.Length)
+        $stream.Flush()
+        return $stream
+    } catch [System.IO.IOException] {
+        return $null
     }
-    return $false
 }
 
 function Get-StructuredVerdict {
@@ -118,7 +89,42 @@ function Get-StructuredVerdict {
     return $null
 }
 
-if (-not (Try-AcquireLock -Path $LockPath)) {
+function Get-CrossAgentVerdict {
+    param(
+        [object]$Pr,
+        [object]$Comment,
+        [string]$ExpectedReviewer
+    )
+    if ($null -eq $Comment) {
+        return $null
+    }
+    $body = [string]$Comment.body
+    $verdict = Get-StructuredVerdict -Body $body
+    if ($null -eq $verdict) {
+        return $null
+    }
+
+    # Check explicit reviewer tag first (required when both agents share one GitHub account).
+    if ($body -match "(?i)<!--\s*REVIEWER:\s*(antigravity|codex)\s*-->") {
+        $taggedReviewer = $Matches[1].ToLowerInvariant()
+        if ($taggedReviewer -eq $ExpectedReviewer.ToLowerInvariant()) {
+            return $verdict
+        }
+        return $null
+    }
+
+    # Fallback: accept untagged verdict only if posted by a distinct GitHub account.
+    $prAuthor = if ($Pr.author -and $Pr.author.login) { [string]$Pr.author.login } else { "" }
+    $commentAuthor = if ($Comment.author -and $Comment.author.login) { [string]$Comment.author.login } else { "" }
+    if ($prAuthor -and $commentAuthor -and ($commentAuthor -ne $prAuthor)) {
+        return $verdict
+    }
+    return $null
+}
+
+# Hold an exclusive OS file handle for the entire process lifetime (atomic, auto-released on exit/crash).
+$lockStream = Acquire-ExclusiveLock -Path $LockPath
+if ($null -eq $lockStream) {
     exit 0
 }
 
@@ -126,7 +132,7 @@ try {
     Push-Location $RepoPath
     try {
         # Fetch GitHub state using gh CLI (0 LLM tokens)
-        $prsRaw = & gh pr list --repo $Repo --state open --json number,title,headRefName,headRefOid,labels,updatedAt,comments,commits 2>&1
+        $prsRaw = & gh pr list --repo $Repo --state open --json number,title,author,headRefName,headRefOid,labels,updatedAt,comments,commits 2>&1
         if ($LASTEXITCODE -ne 0) { throw "gh pr list failed: $prsRaw" }
         $issuesRaw = & gh issue list --repo $Repo --state open --json number,title,labels,updatedAt 2>&1
         if ($LASTEXITCODE -ne 0) { throw "gh issue list failed: $issuesRaw" }
@@ -139,13 +145,11 @@ try {
 
         $actionable = New-Object System.Collections.Generic.List[string]
 
-        # 1. Check open PRs with current-head awareness and structured verdicts
+        # 1. Check open PRs with current-head awareness and cross-agent verdict verification
         foreach ($pr in $prs) {
             $labelNames = @($pr.labels | ForEach-Object { $_.name })
             $headOid = [string]$pr.headRefOid
             $lastComment = if ($pr.comments.Count -gt 0) { $pr.comments[$pr.comments.Count - 1] } else { $null }
-            $lastBody = if ($lastComment) { [string]$lastComment.body } else { "" }
-            $verdict = Get-StructuredVerdict -Body $lastBody
 
             $latestCommitDate = $null
             if ($pr.commits.Count -gt 0) {
@@ -163,13 +167,15 @@ try {
             )
 
             if ($pr.headRefName -like "codex/*") {
-                # Only trigger on a structured verdict that is on or after the latest commit.
+                # Only trigger on a cross-agent Antigravity verdict on or after the latest commit.
+                $verdict = Get-CrossAgentVerdict -Pr $pr -Comment $lastComment -ExpectedReviewer "antigravity"
                 if ($null -ne $verdict -and -not $commitNewerThanComment) {
                     $actionable.Add("codex-pr#$($pr.number):$($verdict):$($headOid):$($lastComment.id)")
                 }
             } elseif ($pr.headRefName -like "antigravity/*" -and ($labelNames -contains "needs-review")) {
-                # Needs Codex review if no verdict yet, or a newer commit/author reply arrived after the last verdict.
-                if ($null -eq $verdict -or $commitNewerThanComment) {
+                # Needs Codex review if no Codex verdict on the current head yet.
+                $codexVerdict = Get-CrossAgentVerdict -Pr $pr -Comment $lastComment -ExpectedReviewer "codex"
+                if ($null -eq $codexVerdict -or $commitNewerThanComment) {
                     $marker = if ($lastComment) { $lastComment.id } else { "none" }
                     $actionable.Add("review-pr#$($pr.number):$($headOid):$($marker)")
                 }
@@ -244,7 +250,7 @@ Actionable items detected: $summary
 
 Execute in priority order:
 1. Check open codex/* PRs: merge any APPROVED by Antigravity (gh pr merge <pr> --merge --delete-branch) and fast-forward main; address any REQUEST_CHANGES.
-2. Review any open antigravity/* PRs labeled needs-review (run focused tests + py -3 scripts/audit_docs.py + git diff --check, then post one concise APPROVE or REQUEST_CHANGES comment).
+2. Review any open antigravity/* PRs labeled needs-review (run focused tests + py -3 scripts/audit_docs.py + git diff --check, then post one concise APPROVE or REQUEST_CHANGES comment starting with '<!-- REVIEWER: codex -->').
 3. If you have no in-progress:codex issue and an unblocked ready-for-agent issue exists (excluding #$BoardIssue), claim it with in-progress:codex on codex/issue-<n>-<slug>, implement, test, and open a needs-review PR.
 4. If you took any action, post one comment on #$BoardIssue using this exact 5-line format (do not post if no action was taken):
 <!-- HANDOFF -->
@@ -266,5 +272,5 @@ Execute in priority order:
         Pop-Location
     }
 } finally {
-    Remove-Item -Path $LockPath -Force -ErrorAction SilentlyContinue
+    $lockStream.Dispose()
 }

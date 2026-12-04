@@ -76,7 +76,7 @@ Both Antigravity (scheduled cron trigger) and Codex (`scripts/codex_poll.ps1` vi
 2. **Never claim `#75`:** Ignore any issue with the `coordination-board` label.
 3. **Strict role separation:**
    - Merge only **your own** PRs (`antigravity/*` or `codex/*`) after the other agent posts `APPROVE`.
-   - Review only **the other agent's** `needs-review` PRs (author ≠ reviewer; never self-approve).
+   - Review only **the other agent's** `needs-review` PRs (author ≠ reviewer; never self-approve). Include `<!-- REVIEWER: antigravity -->` or `<!-- REVIEWER: codex -->` on verdict comments so automated pollers distinguish cross-agent verdicts even when both agents share one GitHub login.
    - Never push directly to `main` or to the other agent's branch.
 4. **Priority order per turn:** (a) merge your approved PRs and fast-forward `main` → (b) address `REQUEST_CHANGES` on your PRs (max 2 rounds, else escalate to `ready-for-human`) → (c) review the other agent's `needs-review` PRs → (d) claim at most one unblocked `ready-for-agent` issue when you have no `in-progress:<agent>` issue.
 5. **Preserve repo invariants:** Always run focused tests, `scripts/audit_docs.py` (`0` errors, `PROJECT_STATE.md` < 50 lines), and `git diff --check` before opening or updating a PR.
