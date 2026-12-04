@@ -5,16 +5,17 @@ from pathlib import Path
 from dataclasses import replace
 import unittest
 from crucible_core.cards import CardDefinition
-from crucible_core.match import (RecoverDiscardCard,DrawCards,GrantResources,EffectSpec,NegateEffect,
-    MatchError,validate_match)
+from crucible_core.match import (RecoverDiscardCard,RecoverExiledCard,DrawCards,GrantResources,EffectSpec,NegateEffect,
+    MatchError,validate_match,queue_effect)
 from crucible_core.views import project_match
 from crucible_play.persistence import save_session,load_session,_decode
-from crucible_play.opponent import choose_move
+from crucible_play.opponent import choose_move,targets
 from test_commands_cards_views import fixture,instances,command,pass_round,play
 from test_zone_moves import UNIT,resolve
 from test_persistence import prepared,state,cmd,passes,register
 
 RECOVER=CardDefinition('recovery','action',3,(RecoverDiscardCard('$target'),),target_kind='discard',target_relation='friendly')
+RECOVER_EXILE=CardDefinition('exile-recovery','action',3,(RecoverExiledCard('$target'),),target_kind='exile',target_relation='friendly')
 
 
 def recovery_fixture(*,definition=RECOVER,extra=(),discard=('unit',),effects=()):
@@ -23,7 +24,76 @@ def recovery_fixture(*,definition=RECOVER,extra=(),discard=('unit',),effects=())
         ah=('recovery',)+tuple(i for _,i in extra),ag=discard,effects=effects)
 
 
+def move_to_exile(s, card_id, owner):
+    player=next(p for p in s.players if p.cards.player_id==owner)
+    cards=replace(player.cards,hand=tuple(i for i in player.cards.hand if i!=card_id),
+                  deck=tuple(i for i in player.cards.deck if i!=card_id),
+                  discard=tuple(i for i in player.cards.discard if i!=card_id))
+    return replace(s,players=tuple(replace(p,cards=cards) if p.cards.player_id==owner else p for p in s.players),exiled=s.exiled+(card_id,))
+
+
 class RecoveryTests(unittest.TestCase):
+    def test_recovers_own_exiled_ordinary_card_to_hand_and_projects_the_instruction(self):
+        s=fixture((UNIT,RECOVER_EXILE),instances(('recovery','exile-recovery','A'),('unit','unit','A')),
+                  ah=('recovery',),ag=('unit',))
+        s=move_to_exile(s,'unit','A')
+        view=project_match(s,'A')
+        self.assertEqual(view['exile'][0]['instance_id'],'unit')
+        self.assertEqual(targets(view,view['you']['hand'][0]),['unit'])
+        self.assertEqual(choose_move(view)[1]['target'],'unit')
+        s=play(s,'A','recovery',3,target='unit')
+        self.assertEqual(project_match(s)['chain'][-1]['steps'][0],{'kind':'recover_exiled','target':'unit'})
+        s=pass_round(s);validate_match(s)
+        self.assertEqual(s.players[0].cards.hand,('unit',))
+        self.assertFalse(s.exiled)
+        event=next(e for e in s.events if e.kind=='card_recovered')
+        self.assertEqual(event.cause,'exile_to_hand')
+
+    def test_exile_targets_are_public_but_only_own_cards_are_legal(self):
+        s=fixture((UNIT,RECOVER_EXILE),instances(('recovery','exile-recovery','A'),('unit','unit','A'),('foreign','unit','B')),
+                  ah=('recovery',),ag=('unit',),bh=('foreign',))
+        s=move_to_exile(s,'unit','A');s=move_to_exile(s,'foreign','B')
+        view=project_match(s,'A')
+        self.assertEqual({c['instance_id'] for c in view['exile']},{'unit','foreign'})
+        self.assertEqual(targets(view,view['you']['hand'][0]),['unit'])
+
+    def test_exiled_recovery_revalidates_target_and_continues_independent_instructions(self):
+        effect=EffectSpec('recover-exile','A',(RecoverExiledCard('unit'),RecoverExiledCard('unit'),GrantResources('A',2)))
+        s=fixture((UNIT,),instances(('unit','unit','A')),ag=('unit',),effects=(effect,))
+        s=move_to_exile(s,'unit','A')
+        s=resolve(s,'recover-exile','A')
+        self.assertEqual(s.players[0].cards.hand,('unit',))
+        self.assertFalse(s.exiled)
+        self.assertEqual(s.players[0].resources.available,12)
+        self.assertEqual(sum(e.kind=='card_recovered' for e in s.events),1)
+
+    def test_exile_recovery_rejects_foreign_target_and_skips_an_eliminated_owner(self):
+        foreign=fixture((UNIT,RECOVER_EXILE),instances(('recovery','exile-recovery','A'),('unit','unit','B')),
+                        ah=('recovery',),bh=('unit',))
+        foreign=move_to_exile(foreign,'unit','B')
+        with self.assertRaises(ValueError):play(foreign,'A','recovery',3,target='unit')
+        self.assertEqual(foreign.players[0].resources.available,10)
+        effect=EffectSpec('own-recover-exile','A',(RecoverExiledCard('unit'),))
+        s=fixture((UNIT,),instances(('unit','unit','A')),ag=('unit',),effects=(effect,))
+        s=move_to_exile(s,'unit','A')
+        s=queue_effect(s,'A','own-recover-exile',expected_revision=s.revision)
+        s=command(s,'A','concede',confirmed=True)
+        s=pass_round(s)
+        self.assertNotIn('unit',s.players[0].cards.hand)
+        self.assertEqual(s.exiled,('unit',))
+        self.assertFalse(any(e.kind=='card_recovered' for e in s.events))
+
+    def test_negated_exile_recovery_keeps_card_exiled(self):
+        negate=CardDefinition('interrupt','reaction',2,(NegateEffect('$target'),),target_kind='effect')
+        s=fixture((RECOVER_EXILE,UNIT,negate),instances(('recovery','exile-recovery','A'),('unit','unit','A'),('interrupt','interrupt','B')),
+            ah=('recovery',),ag=('unit',),bh=('interrupt',))
+        s=move_to_exile(s,'unit','A')
+        s=play(s,'A','recovery',3,target='unit');target=s.priority.chain[-1].effect_id
+        s=pass_round(play(s,'B','interrupt',2,target=str(target)))
+        self.assertEqual(s.exiled,('unit',))
+        self.assertFalse(s.players[0].cards.hand)
+        self.assertFalse(any(e.kind=='card_recovered' for e in s.events))
+
     def test_paid_recovery_locks_discard_target_then_returns_to_hand_without_playing_it(self):
         s=recovery_fixture();s=play(s,'A','recovery',3,target='unit')
         self.assertEqual(s.players[0].resources.available,7);self.assertEqual(s.players[0].cards.discard,('unit',))
@@ -62,6 +132,9 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):play(s,'A','recovery',3,target='missing')
         for bad in (replace(RECOVER,target_relation='enemy'),replace(RECOVER,target_kind='creature'),
                     replace(RECOVER,steps=(RecoverDiscardCard('$controller'),),target_kind=None,target_relation='any')):
+            with self.assertRaises(MatchError):fixture((bad,))
+        for bad in (replace(RECOVER_EXILE,target_relation='enemy'),replace(RECOVER_EXILE,target_kind='discard'),
+                    replace(RECOVER_EXILE,steps=(RecoverExiledCard('$controller'),),target_kind=None,target_relation='any')):
             with self.assertRaises(MatchError):fixture((bad,))
 
     def test_negated_recovery_spends_payment_and_keeps_chosen_card_in_discard(self):
@@ -155,3 +228,14 @@ class RecoveryTests(unittest.TestCase):
                 for game in (s,loaded):cmd(game,actor,'refill',pay=True,request_id=game._lobby.match.pending.draw.request_id)
                 self.assertEqual(s._lobby,loaded._lobby)
                 self.assertEqual(sum(e.kind=='card_recovered' for e in s._lobby.match.events),int(recover_first))
+
+    def test_v8_snapshot_roundtrips_a_pending_exile_recovery_instruction(self):
+        s=prepared();actor=s.view()['turn']['active_player'];m=s._lobby.match
+        p=next(p for p in m.players if p.cards.player_id==actor);target=p.cards.deck[0]
+        state(s,players=tuple(replace(q,cards=replace(q.cards,deck=tuple(i for i in q.cards.deck if i!=target))) if q==p else q for q in m.players),
+              exiled=m.exiled+(target,))
+        state(s,effects=s._lobby.match.effects+(EffectSpec('exile-recovery',actor,(RecoverExiledCard(target),)),))
+        s._lobby=replace(s._lobby,match=queue_effect(s._lobby.match,actor,'exile-recovery',expected_revision=s.view()['revision']))
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'exile-recovery.crucible.json';save_session(s,path);loaded=load_session(path)
+        self.assertEqual(loaded._lobby,s._lobby)

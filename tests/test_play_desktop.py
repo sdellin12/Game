@@ -2,6 +2,7 @@ import unittest
 import os
 import tkinter as tk
 from tkinter import ttk
+from types import SimpleNamespace
 from crucible_play.desktop import PlayWindow
 from crucible_play.session import HarnessSession
 from crucible_play.smoke import run_smoke,choose_move
@@ -25,6 +26,19 @@ class HarnessSmokeTests(unittest.TestCase):
 
     def test_policy_has_no_move_for_spectator_projection(self):
         self.assertIsNone(choose_move({'you':None}))
+
+
+class HarnessTargetProjectionTests(unittest.TestCase):
+    def test_exile_recovery_target_picker_lists_only_owned_public_cards(self):
+        app=PlayWindow.__new__(PlayWindow)
+        app.gate=SimpleNamespace(actor='A')
+        app.session=SimpleNamespace(card_name=lambda key:key)
+        view={'exile':[{'instance_id':'own-card','definition_key':'unit','owner':'A'},
+                       {'instance_id':'foreign-card','definition_key':'unit','owner':'B'}]}
+        card={'target_kind':'exile','target_relation':'friendly'}
+        self.assertEqual([key for _,key in app.target_options(view,card)],['own-card'])
+        self.assertEqual(app.effect_text({'kind':'recover_exiled','target':'$target'},view),
+                         'Return the chosen target from exile to your hand.')
 
 
 @unittest.skipUnless(os.name=='nt' or os.environ.get('DISPLAY'), 'Tk widget tests require a desktop display')

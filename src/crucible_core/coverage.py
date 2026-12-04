@@ -1,6 +1,6 @@
 """Versioned coverage for the internal coordinator, separate from combat-lab reports."""
 MATCH_COVERAGE = {
-    'version': 15,
+    'version': 16,
     'full_match_enabled': False,
     'implemented': (
         'priority-and-atomic-effects', 'required-draw-refill-and-recharge',
@@ -35,6 +35,7 @@ MATCH_COVERAGE = {
         'explicit-v1-v2-to-v3-empty-exile-schema-migration',
         'public-chain-nested-negation-aware-removal-decisions',
         'locked-own-discard-card-recovery-to-hand-and-resolution-revalidation',
+        'locked-own-exile-card-recovery-to-hand-and-resolution-revalidation',
         'revealed-combat-kernel-reaction-evaluation-and-exact-resource-choice',
         'registered-per-card-draw-and-hand-discard-trigger-observers',
         'authored-own-draw-discard-permanent-resource-triggers-and-public-text',
@@ -48,10 +49,11 @@ MATCH_COVERAGE = {
         'explicit-v1-v5-to-v6-discard-cursor-default-migration',
         'both-location-leader-ability-definitions',
         'explicit-v1-v6-to-v7-leader-ability-location-default-migration',
+        'explicit-v1-v7-to-v8-exile-recovery-record-migration',
     ),
     'excluded': (
         'unreviewed-build-save-migrations-and-network-reconnect', 'network-session-authentication',
-        'zone-moves-deck-exile-recovery-and-hand-transfers', 'multiple-targets-modes-x-discounts',
+        'zone-moves-deck-and-hand-transfers', 'multiple-targets-modes-x-discounts',
         'authored-health-sacrifice-costs-and-replacements',
         'custom-leader-cost-formulas',
         'transform-combine-and-continuous-stat-modifiers', 'continuous-stat-modifier-durations-and-custom-expiry-replacements',

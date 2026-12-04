@@ -121,6 +121,10 @@ def targets(view, card):
         budget=max(0,own['resources']['available']-card['cost'])
         cards=[c for c in own.get('discard',[]) if c.get('definition_key') and c['instance_id'] not in committed]
         return [c['instance_id'] for c in sorted(cards,key=lambda c:(c['kind']!='creature',c['cost']>budget,-c.get('attack',0),c['cost'],c['instance_id']))]
+    elif kind=='exile':
+        committed={s.get('target') for e in _expected_chain(view) for s in e['steps'] if s['kind']=='recover_exiled'}
+        cards=[c for c in view.get('exile',()) if c.get('owner')==actor and c['instance_id'] not in committed]
+        return [c['instance_id'] for c in sorted(cards,key=lambda c:(c['kind']!='creature',c['cost'],c['instance_id']))]
     else:items=[(str(e['effect_id']),e['controller'],-e['effect_id']) for e in view['chain'] if not e['resolving']]
     if kind!='player':items.sort(key=lambda x:(x[2],x[0]))
     options=[key for key,owner,_ in items if relation=='any' or (relation=='enemy' and owner!=actor) or (relation=='friendly' and owner==actor)]

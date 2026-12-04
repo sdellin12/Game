@@ -1,16 +1,16 @@
 # The Crucible - Resume Here
-Updated: 2026-12-03
+Updated: 2026-12-04
 
 ## Current checkpoint
-- Main checkpoint: `38e0466`; PRs #54, #56, #59, #67–#73 are merged. The policy study below ran from `ec7dbc4`.
+- Main checkpoint: `98c9bd8`; PRs #81 and #82 merged. Codex is implementing Issue #80 on `codex/issue-80-exiled-card-recovery-v8-migration`.
 - Combat Lab: deterministic combat batches, positive `--workers`, resumable full-match batches, multi-config study and report verification, replay inspector, and Desktop Combat/Full-match/Study tabs.
 - `--workers` is available on `batch`, `matches`, `verify`, and `study`, and in all three Desktop tabs. The Desktop **Verify exported report...** button accepts combat, full-match, and study folders.
-- PR #51 verification: **528 tests passed**; `audit_docs.py`: **0 errors**. The 24-seed 4p study completed and replay-verified **384/384** matches (`0` incomplete, `0` draws).
+- Issue #80 checkpoint: full suite **562 tests passed**; `scripts/audit_docs.py`: **0 errors**. V7 native fixture is archived before the v8 model change.
 - Match UI guide/focus flow: see `MATCH_UI_FLOW.md`.
 - Card Studio: versioned tooling, fail-closed profiles, candidate backups, provenance and framing controls; live visual pilot remains unverified (`CARD_STUDIO_REVIEW.md`).
 - Card templates: standard and full-art v1 complete; sources/fixtures are in `design/cards/`.
 - Launch local game harness: `python run_play.py` from repository root.
-- `coverage.py v15`; default pack v9 / opt-in package v1; save schema v7 / compatibility 1.
+- `coverage.py v16`; default pack v9 / opt-in package v1; save schema v8 / compatibility 1.
 - PR #46 targeting: lethal focus first, then unblocked combat damage (lowest-health / clockwise ties) and public threat (`health + 2 * board_attack`) for non-lethal player damage; 2p unchanged.
 - Post-PR #46 six-seed study resolved the 4p P3 shutout; the 24-seed follow-up (`studies/SEAT_TARGETING_4P_24_SEED_2026-12-03.md`) reverses the late-seat lean (P1/P2 220/384 records, P3/P4 164/384). Results remain diagnostic because seat rotations are correlated.
 

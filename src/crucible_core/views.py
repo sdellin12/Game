@@ -137,7 +137,7 @@ def _public_events(state):
 
 def _step(step):
     # Effect types are closed/validated by the coordinator; do not recursively dump.
-    from .match import DamagePlayer, HealPlayer, DrawCards, DiscardThenDraw, DestroyCreature, ReturnCreatureToHand, ExileCreature, RecoverDiscardCard, GrantCapacity, GrantResources, NegateEffect, GrantShield
+    from .match import DamagePlayer, HealPlayer, DrawCards, DiscardThenDraw, DestroyCreature, ReturnCreatureToHand, ExileCreature, RecoverDiscardCard, RecoverExiledCard, GrantCapacity, GrantResources, NegateEffect, GrantShield
     if type(step) is DiscardThenDraw:return {'kind':'discard_then_draw','target':step.target,'amount':step.count}
     if type(step) is GrantShield:return {'kind':'shield','target':step.target,'amount':step.amount,'duration':step.duration,'anchor_player':step.anchor_player}
     if type(step) is NegateEffect:return {'kind':'negate','effect_id':step.effect_id}
@@ -145,6 +145,7 @@ def _step(step):
     if type(step) is ReturnCreatureToHand:return {'kind':'return_to_hand','target':step.target}
     if type(step) is ExileCreature:return {'kind':'exile','target':step.target}
     if type(step) is RecoverDiscardCard:return {'kind':'recover','target':step.target}
+    if type(step) is RecoverExiledCard:return {'kind':'recover_exiled','target':step.target}
     labels={DamagePlayer:'damage',HealPlayer:'heal',DrawCards:'draw',GrantCapacity:'capacity',GrantResources:'resources'}
     if type(step) not in labels:raise MatchError('unsupported projected instruction')
     return {'kind':labels[type(step)],'target':step.target,'amount':step.count if type(step) is DrawCards else step.amount}

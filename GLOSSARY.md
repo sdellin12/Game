@@ -22,6 +22,10 @@ _Avoid_: Command zone, bench
 The public zone where a **Player**'s spent, discarded, or defeated non-token cards go.
 _Avoid_: Graveyard, trash, scrap
 
+**Exile**:
+A separate public zone for ordinary cards removed by an effect; cards retain their owners and do not enter the **Discard** unless another effect moves them.
+_Avoid_: Graveyard, void
+
 **Recovery**:
 The lockout period lasting until a **Player**'s next Start phase after their **Leader** is removed from the battlefield, during which its reserve abilities and resummoning are disabled.
 _Avoid_: Cooldown, stun
