@@ -186,6 +186,13 @@ use `study` with optional `--verify`:
 py -3 run_lab.py study --players 2,3,4 --decks control,package --policies baseline,budgeted --seeds 6 --workers 8 --command-limit 4000 --verify --output lab-runs/seat-study
 ```
 
+Pass `--control-file <path>` (`pause` or `cancel`) to stop a multi-config study
+cooperatively while preserving committed per-configuration SQLite checkpoints,
+and rerun with `--resume` against the same `--output` folder to finish without
+recomputing completed matches (exit code `130` on `cancel`, `2` on unresolved
+failed jobs, `0` on `completed`/`paused`). Parameter or coverage-version
+mismatches reject resume fail-closed.
+
 The verified 216-match seat-targeting studies and their limits are documented in
 [the post-PR #46 study report](studies/SEAT_TARGETING_216_POST_PR46_2026-12-03.md)
 (superseding [the prior `3a60e27` baseline study](studies/SEAT_TARGETING_216_2026-12-03.md)).
