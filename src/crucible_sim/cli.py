@@ -1,10 +1,12 @@
 """Dependency-free deterministic combat experiments and portable reports."""
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import csv
 import hashlib
 import html
 import json
+import os
 import platform
 import sys
 import sqlite3
@@ -228,25 +230,73 @@ def export(records: list[dict], output: Path, experiment: str, progress: dict | 
     (output / "report.html").write_text(document, encoding="utf-8")
 
 
+_MAX_WINDOWS_WORKERS = 61
+
+
+def _platform_max_workers() -> int:
+    if os.name == "nt":
+        return _MAX_WINDOWS_WORKERS
+    return max(1, (os.cpu_count() or 1) * 4)
+
+
+def _verify_combat_input(scenario: dict) -> tuple[str, str | None, str | None]:
+    """Top-level picklable worker for Windows spawn ProcessPoolExecutor."""
+    try:
+        return "completed", canonical(run_scenario(scenario)), None
+    except Exception as exc:
+        return "error", None, f"{type(exc).__name__}: {exc}"
+
+
 def verify(directory: Path, *, workers: int = 1) -> int:
     if type(workers) is not int or workers < 1:
         raise CombatError("workers must be a positive integer")
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     if manifest["engine_sha256"] != engine_hash():
         raise CombatError("engine version differs; replay with the recorded revision")
-    count = 0
-    ids = set()
+
+    entries: list[tuple[int, str, dict]] = []
+    ids: set[str] = set()
     with (directory / "results.jsonl").open(encoding="utf-8") as f:
         for line in f:
+            if not line.strip():
+                continue
+            record_num = len(entries) + 1
             r = json.loads(line)
-            actual = run_scenario(r["input"])
-            if r != actual or r["job_id"] in ids:
-                raise CombatError(f"replay divergence/duplicate at record {count + 1}")
-            ids.add(r["job_id"])
-            count += 1
-    if count != manifest["record_count"]:
+            if not isinstance(r, dict) or "input" not in r or "job_id" not in r:
+                raise CombatError(f"invalid combat record at record {record_num}")
+            job_id = r["job_id"]
+            if not isinstance(job_id, str) or job_id in ids:
+                raise CombatError(f"replay divergence/duplicate at record {record_num}")
+            ids.add(job_id)
+            entries.append((record_num, canonical(r), r["input"]))
+
+    if len(entries) != manifest["record_count"]:
         raise CombatError("record count mismatch")
-    return count
+
+    effective_workers = min(workers, len(entries), _platform_max_workers()) if entries else 1
+    if effective_workers <= 1:
+        for record_num, expected_raw, scenario in entries:
+            actual_raw = canonical(run_scenario(scenario))
+            if expected_raw != actual_raw:
+                raise CombatError(f"replay divergence/duplicate at record {record_num}")
+    else:
+        chunksize = max(1, min(64, len(entries) // (effective_workers * 4) or 1))
+        pool = ProcessPoolExecutor(max_workers=effective_workers)
+        try:
+            results = pool.map(_verify_combat_input, (entry[2] for entry in entries), chunksize=chunksize)
+            for (record_num, expected_raw, _scenario), (status, actual_raw, err) in zip(entries, results):
+                if status != "completed" or actual_raw is None:
+                    raise CombatError(f"combat verification failed at record {record_num}: {err}")
+                if expected_raw != actual_raw:
+                    raise CombatError(f"replay divergence/duplicate at record {record_num}")
+        except CombatError:
+            raise
+        except Exception as exc:
+            raise CombatError(f"combat verification worker failed: {exc}") from exc
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
+
+    return len(entries)
 
 
 def main(argv: list[str] | None = None) -> int:
