@@ -24,8 +24,8 @@ report, not a running web app. No internet connection is needed. Choose a new
 output name each time; existing results are not overwritten.
 
 Verify every exported result by replaying its pinned input. `verify` accepts
-`--workers N` (positive integer, default 1) for combat and match reports; replay
-verification runs in parallel for full-match reports.
+`--workers N` (positive integer, default 1) and runs replay verification in
+parallel across worker processes for both combat and full-match reports.
 
 ```powershell
 py -3 run_lab.py verify lab-runs/first-matrix

@@ -161,6 +161,48 @@ class BatchWorkerTests(unittest.TestCase):
             self.assertEqual(bad_rc, 2)
             self.assertFalse(bad_out.exists())
 
+    def test_parallel_combat_verify_matches_sequential_and_fails_closed(self):
+        import json
+        from crucible_sim.cli import export, main as cli_main, run_scenario, verify
+
+        scenarios = list(group_scenarios(1))[:6]
+        records = [run_scenario(s) for s in scenarios]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "combat-report"
+            export(records, out, "parallel-verify-test")
+
+            self.assertEqual(verify(out, workers=1), 6)
+            self.assertEqual(verify(out, workers=2), 6)
+            self.assertEqual(cli_main(["verify", str(out), "--workers", "2"]), 0)
+
+            for bad_workers in (0, -1, True):
+                with self.assertRaises(CombatError):
+                    verify(out, workers=bad_workers)
+
+            results_path = out / "results.jsonl"
+            original_text = results_path.read_text(encoding="utf-8")
+
+            # Tampered record rejected under workers=2
+            tampered = [json.loads(line) for line in original_text.splitlines() if line.strip()]
+            tampered[3]["result_hash"] = "tampered"
+            results_path.write_text("\n".join(json.dumps(r) for r in tampered) + "\n", encoding="utf-8")
+            with self.assertRaises(CombatError):
+                verify(out, workers=2)
+            self.assertEqual(cli_main(["verify", str(out), "--workers", "2"]), 2)
+
+            # Duplicate job_id rejected under workers=2
+            duped = [json.loads(line) for line in original_text.splitlines() if line.strip()]
+            duped[1] = dict(duped[0])
+            results_path.write_text("\n".join(json.dumps(r) for r in duped) + "\n", encoding="utf-8")
+            with self.assertRaises(CombatError):
+                verify(out, workers=2)
+
+            # Record-count mismatch rejected under workers=2
+            truncated = [json.loads(line) for line in original_text.splitlines() if line.strip()][:-1]
+            results_path.write_text("\n".join(json.dumps(r) for r in truncated) + "\n", encoding="utf-8")
+            with self.assertRaises(CombatError):
+                verify(out, workers=2)
+
 
 if __name__ == "__main__":
     unittest.main()
