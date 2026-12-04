@@ -134,6 +134,40 @@ class DesktopControlTests(unittest.TestCase):
             finally:
                 root.destroy()
 
+    def test_desktop_multi_config_study_runs_and_opens_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = tk.Tk(); root.withdraw()
+            window = LabWindow(root)
+            try:
+                window.select_mode('study')
+                self.assertEqual(window.active_mode(), 'study')
+                self.assertEqual(window.start_button['text'], 'Run study')
+                window.study_output.set(str(Path(directory) / 'study-output'))
+                window.study_players.set('2')
+                window.study_decks.set('control')
+                window.study_policies.set('baseline')
+                window.study_seeds.set('1')
+                window.study_command_limit.set('40')
+                window.study_workers.set('1')
+                window.study_verify.set(True)
+                window.start()
+                self.assertEqual(str(window.pause['state']), 'disabled')
+                self.assertEqual(str(window.cancel['state']), 'disabled')
+                self.wait(root, window)
+                self.assertEqual(window.start_button['text'], 'Run study')
+                self.assertTrue((Path(directory) / 'study-output' / 'study_summary.json').is_file())
+                self.assertTrue((Path(directory) / 'study-output' / 'report.html').is_file())
+                self.assertEqual(window.report, Path(directory) / 'study-output' / 'report.html')
+                self.assertIn('2/2 matches saved', window.status.get())
+                with patch('crucible_lab.desktop.webbrowser.open') as opened:
+                    window.open_report()
+                    opened.assert_called_once_with(window.report.as_uri())
+                window.verify_report(Path(directory) / 'study-output')
+                self.wait(root, window)
+                self.assertIn('Verified 2 deterministic study match records.', window.status.get())
+            finally:
+                root.destroy()
+
     def test_desktop_verify_report_valid_and_tampered(self):
         with tempfile.TemporaryDirectory() as directory:
             root = tk.Tk(); root.withdraw()

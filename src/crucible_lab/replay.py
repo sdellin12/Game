@@ -14,6 +14,24 @@ def is_match_record(record):
 
 def load_replays(directory, *, workers=1):
     directory = Path(directory)
+    study_summary = directory / 'study_summary.json'
+    if study_summary.is_file() and not (directory / 'manifest.json').is_file():
+        from crucible_sim.study import verify_study_export
+        verify_study_export(directory, workers=workers)
+        try:
+            summary = json.loads(study_summary.read_text(encoding='utf-8'))
+            records = []
+            for row in summary['rows']:
+                slug = row['slug']
+                child_results = directory / slug / 'results.jsonl'
+                for line in child_results.read_text(encoding='utf-8').splitlines():
+                    if line.strip():
+                        record = json.loads(line)
+                        record['study_config_slug'] = slug
+                        records.append(record)
+            return records
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise CombatError(f'invalid verified study replay data: {exc}') from exc
     manifest_path = directory / 'manifest.json'
     if not manifest_path.is_file():
         raise CombatError('manifest.json not found in selected report folder')
@@ -48,7 +66,10 @@ def replay_label(record):
     if is_match_record(record):
         job = record['job']
         outcome = _match_outcome_label(record.get('result'))
-        return f"{job['players']}p {job['deck']} ({job['policy']}) | {job['seed']} {job['seat']} -> {outcome}"
+        label = f"{job['players']}p {job['deck']} ({job['policy']}) | {job['seed']} {job['seat']} -> {outcome}"
+        if record.get('study_config_slug'):
+            label = f"{record['study_config_slug']} | {label}"
+        return label
     return record['input'].get('name', record['job_id'])
 
 
@@ -156,7 +177,7 @@ class ReplayWindow:
         ttk.Label(frame, text=header).pack(anchor='w')
         self.query = tk.StringVar()
         filter_label = (
-            'Filter by seed, seat, deck, policy, winner, or job ID'
+            'Filter by configuration, seed, seat, deck, policy, winner, or job ID'
             if self.is_match else 'Filter by scenario name or job ID'
         )
         ttk.Label(frame, text=filter_label).pack(anchor='w', pady=(8, 0))

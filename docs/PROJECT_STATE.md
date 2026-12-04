@@ -2,9 +2,9 @@
 Updated: 2026-12-03
 
 ## Current checkpoint
-- Main checkpoint: `fc01516`; PRs #54, #56, #59, #67 and #68 are merged. The policy study below ran from `ec7dbc4`.
-- Combat Lab: deterministic combat batches, positive `--workers`, resumable full-match batches, multi-config `study --verify`, report verification, replay inspector, and Desktop Combat/Full-match tabs.
-- `--workers` is available on `batch`, `matches`, `verify`, and `study`, and in both Desktop tabs. The Desktop **Verify exported report...** button accepts combat and full-match report folders.
+- Main checkpoint: `559a7c5`; PRs #54, #56, #59, #67–#72 are merged. The policy study below ran from `ec7dbc4`.
+- Combat Lab: deterministic combat batches, positive `--workers`, resumable full-match batches, multi-config study and report verification, replay inspector, and Desktop Combat/Full-match/Study tabs.
+- `--workers` is available on `batch`, `matches`, `verify`, and `study`, and in all three Desktop tabs. The Desktop **Verify exported report...** button accepts combat, full-match, and study folders.
 - PR #51 verification: **528 tests passed**; `audit_docs.py`: **0 errors**. The 24-seed 4p study completed and replay-verified **384/384** matches (`0` incomplete, `0` draws).
 - Match UI guide/focus flow: see `MATCH_UI_FLOW.md`.
 - Card Studio: versioned tooling, fail-closed profiles, candidate backups, provenance and framing controls; live visual pilot remains unverified (`CARD_STUDIO_REVIEW.md`).
