@@ -70,6 +70,11 @@ class RecoverDiscardCard:
 
 
 @dataclass(frozen=True)
+class RecoverExiledCard:
+    target: str
+
+
+@dataclass(frozen=True)
 class GrantCapacity:
     target: str
     amount: int
@@ -257,7 +262,7 @@ def _steps_valid(steps, seats, objects):
             valid = _name(step.target) and _natural(step.amount) and step.duration in ('turn_end','next_start') and (step.anchor_player is None if step.duration=='turn_end' else step.anchor_player in seats)
         elif type(step) is NegateEffect:
             valid = type(step.effect_id) is int and step.effect_id>0
-        elif type(step) in (DestroyCreature,ReturnCreatureToHand,ExileCreature,RecoverDiscardCard):
+        elif type(step) in (DestroyCreature,ReturnCreatureToHand,ExileCreature,RecoverDiscardCard,RecoverExiledCard):
             valid = _name(step.target)  # may be absent when an item resolves
         else:
             raise UnsupportedMatchRule('unregistered instruction type')
@@ -737,6 +742,14 @@ def _run(state):
                         discard=tuple(i for i in owner.cards.discard if i!=card.instance_id),
                         hand=owner.cards.hand+(card.instance_id,))))
                     state,_=_emit(state,'card_recovered',card.instance_id,'discard_to_hand')
+        elif type(step) is RecoverExiledCard:
+            card=next((c for c in state.card_instances if c.instance_id==step.target),None)
+            if card is not None:
+                owner=_player(state,card.owner)
+                if not owner.eliminated and card.owner==state.pending.controller and card.instance_id in state.exiled:
+                    state=replace(state,exiled=tuple(i for i in state.exiled if i!=card.instance_id))
+                    state=_set_player(state,replace(owner,cards=replace(owner.cards,hand=owner.cards.hand+(card.instance_id,))))
+                    state,_=_emit(state,'card_recovered',card.instance_id,'exile_to_hand')
         else:  # validated DestroyCreature; absent targets do not cancel independent instructions
             obj=next((o for o in state.battlefield if o.object_id==step.target),None)
             if obj and obj.creature:
@@ -1098,6 +1111,11 @@ def _bound_card_steps(state, actor, definition, target):
         if card is None or card.owner!=actor or target not in _player(state,actor).cards.discard:
             raise MatchError('choose a registered card in your own discard')
         controller=card.owner
+    elif definition.target_kind=='exile':
+        card=next((c for c in state.card_instances if c.instance_id==target),None)
+        if card is None or card.owner!=actor or target not in state.exiled:
+            raise MatchError('choose a registered card in your own exile')
+        controller=card.owner
     else:
         if type(target) is not str or not target.isascii() or not target.isdecimal():raise MatchError('invalid effect target')
         item=next((e for e in state.priority.chain if e.effect_id==int(target)),None)
@@ -1200,7 +1218,7 @@ def _validate_card_definition(d):
     if (not _name(d.key) or d.kind not in ('creature','permanent','action','reaction') or not _natural(d.cost)
             or not _natural(d.attack) or not _natural(d.health) or not _natural(d.capacity_bonus)
             or type(d.steps) is not tuple or type(d.keywords) is not tuple
-            or d.target_kind not in (None,'player','creature','effect','discard') or d.target_relation not in ('any','friendly','enemy')):
+            or d.target_kind not in (None,'player','creature','effect','discard','exile') or d.target_relation not in ('any','friendly','enemy')):
         raise UnsupportedMatchRule('unsupported card definition')
     if d.kind=='creature':
         if d.health<1 or d.steps or d.target_kind is not None or d.capacity_bonus:
@@ -1220,21 +1238,22 @@ def _validate_card_definition(d):
             has_target=True;continue
         if type(step) is NegateEffect:
             raise UnsupportedMatchRule('negation requires a chosen effect target')
-        if type(step) not in (DamagePlayer,HealPlayer,DrawCards,DiscardThenDraw,GrantResources,GrantCapacity,DestroyCreature,ReturnCreatureToHand,ExileCreature,RecoverDiscardCard,GrantShield):
+        if type(step) not in (DamagePlayer,HealPlayer,DrawCards,DiscardThenDraw,GrantResources,GrantCapacity,DestroyCreature,ReturnCreatureToHand,ExileCreature,RecoverDiscardCard,RecoverExiledCard,GrantShield):
             raise UnsupportedMatchRule('unsupported card instruction')
         if step.target=='$target':
-            expected='discard' if type(step) is RecoverDiscardCard else 'creature' if type(step) in (DestroyCreature,ReturnCreatureToHand,ExileCreature,GrantShield) else 'player'
+            expected='discard' if type(step) is RecoverDiscardCard else 'exile' if type(step) is RecoverExiledCard else 'creature' if type(step) in (DestroyCreature,ReturnCreatureToHand,ExileCreature,GrantShield) else 'player'
             if d.target_kind!=expected:raise MatchError('card target mismatch')
             has_target=True
         elif step.target!='$controller':
             raise UnsupportedMatchRule('card targets must bind controller or the chosen target')
-        elif type(step) in (DestroyCreature,ReturnCreatureToHand,ExileCreature,RecoverDiscardCard,GrantShield):
+        elif type(step) in (DestroyCreature,ReturnCreatureToHand,ExileCreature,RecoverDiscardCard,RecoverExiledCard,GrantShield):
             raise MatchError('controller is not a card/creature target')
         if type(step) is RecoverDiscardCard and d.target_relation!='friendly':raise MatchError('recovery requires your own discard')
+        if type(step) is RecoverExiledCard and d.target_relation!='friendly':raise MatchError('recovery requires your own exile')
         if type(step) is GrantShield:
             if step.duration not in ('turn_end','next_start') or (step.anchor_player is not None if step.duration=='turn_end' else step.anchor_player!='$controller'):
                 raise UnsupportedMatchRule('unsupported authored shield duration')
-        if type(step) not in (DestroyCreature,ReturnCreatureToHand,ExileCreature,RecoverDiscardCard):
+        if type(step) not in (DestroyCreature,ReturnCreatureToHand,ExileCreature,RecoverDiscardCard,RecoverExiledCard):
             amount=step.count if type(step) in (DrawCards,DiscardThenDraw) else step.amount
             if not _natural(amount):raise MatchError('invalid card instruction quantity')
     if d.target_kind is None and d.target_relation!='any':raise MatchError('unused target relation')

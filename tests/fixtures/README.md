@@ -40,3 +40,10 @@ snapshot (with active `Resolution.discard_request`, zero shuffles, and frozen
 `discard_draw_pack` content hash) and its exact `effect_discard` next-command result
 before adding `LeaderAbility.both_locations=False`. V7 conversion adds only the
 `both_locations=False` default while preserving v6 discard cursors and content hashes.
+
+`save_v7_before_exile_recovery.json.gz` archives a native-v7 CPython 3.14 pending
+response-window snapshot with one ordinary card in exile, zero shuffles, and its
+exact next `pass` command/result. It was captured before `RecoverExiledCard` was
+added. V8 conversion preserves the v7 exile zone, content hash, and command state;
+the v8 record is rejected in all v1-v7 payloads. This synthetic immutable input is
+not a user save; do not regenerate it from current models.

@@ -57,7 +57,7 @@ class MigrationTests(unittest.TestCase):
                 s.resume();s.send(case['actor'],case['packet'])
                 self.assertEqual(s._lobby,legacy_lobby(case['expected']))
                 self.assertEqual(self.source.read_bytes(),original)
-                self.assertEqual(json.loads(self.output.read_text())['schema_version'],7)
+                self.assertEqual(json.loads(self.output.read_text())['schema_version'],8)
 
     def test_v1_load_requires_explicit_conversion(self):
         self.source.write_bytes(sealed(self.cases[0]['save']))
@@ -184,7 +184,7 @@ class MigrationTests(unittest.TestCase):
                 for game in (s,loaded):game.redraw('P2',(),expected_revision=game.view()['revision'])
                 self.assertEqual(loaded._lobby,s._lobby)
 
-    def test_archived_v6_converts_to_v7_preserving_discard_cursor_and_rejects_premature_field(self):
+    def test_archived_v6_converts_to_v8_preserving_discard_cursor_and_rejects_premature_field(self):
         from crucible_content.practice import pack_hash
         from crucible_play.migrate import V6_RECORDS,_upgrade_payload
         case=json.loads(gzip.decompress((Path(__file__).parent/'fixtures'/'save_v6_before_both_location_leader.json.gz').read_bytes()))
@@ -192,7 +192,7 @@ class MigrationTests(unittest.TestCase):
         with self.assertRaisesRegex(SaveError,'explicit conversion'):load_session(self.source)
         migrate_save(self.source,self.output)
         s=load_session(self.output)
-        self.assertEqual(json.loads(self.output.read_text())['schema_version'],7)
+        self.assertEqual(json.loads(self.output.read_text())['schema_version'],8)
         self.assertEqual(pack_hash(s._lobby.pack),case['save']['content_hash'])
         self.assertIsNotNone(s._lobby.match.pending.discard_request)
         s.resume();s.send(case['actor'],case['packet'])
@@ -211,7 +211,33 @@ class MigrationTests(unittest.TestCase):
         with self.assertRaises(SaveError):migrate_save(self.source,self.output)
         self.assertFalse(self.output.exists());self.assertEqual(self.source.read_bytes(),before)
 
-    def test_v6_to_v7_roundtrip_on_current_python_runtime(self):
+    def test_archived_v7_converts_to_v8_preserving_exile_and_next_command(self):
+        from crucible_content.practice import pack_hash
+        fixture=Path(__file__).parent/'fixtures'/'save_v7_before_exile_recovery.json.gz'
+        cases=json.loads(gzip.decompress(fixture.read_bytes()))
+        for case in cases:
+            with self.subTest(case=case['name']):
+                self.source.write_bytes(sealed(case['save']));before=self.source.read_bytes()
+                with self.assertRaisesRegex(SaveError,'explicit conversion'):load_session(self.source)
+                migrate_save(self.source,self.output);s=load_session(self.output)
+                doc=json.loads(self.output.read_text())
+                self.assertEqual(doc['schema_version'],8)
+                self.assertEqual(pack_hash(s._lobby.pack),case['save']['content_hash'])
+                self.assertEqual(s._lobby.match.exiled,('c6f981a1306d9816868e0a71',))
+                s.resume();s.send(case['actor'],case['packet'])
+                self.assertEqual(s._lobby,_decode(case['expected']))
+                self.assertEqual(self.source.read_bytes(),before)
+                self.output.unlink()
+
+        # A v7 payload may not smuggle in an instruction from v8.
+        bad=json.loads(json.dumps(cases[0]['save']))
+        effects=bad['payload']['lobby']['fields']['match']['fields']['effects']['tuple']
+        effects.append({'record':'EffectSpec','fields':{'key':'premature','controller':'P1','steps':{'tuple':[{'record':'RecoverExiledCard','fields':{'target':'c6f981a1306d9816868e0a71'}}]}}})
+        self.source.write_bytes(sealed(bad));before=self.source.read_bytes()
+        with self.assertRaisesRegex(SaveError,'Record did not exist'):migrate_save(self.source,self.output)
+        self.assertFalse(self.output.exists());self.assertEqual(self.source.read_bytes(),before)
+
+    def test_v6_to_v8_roundtrip_on_current_python_runtime(self):
         s=prepared();save_session(s,self.source)
         doc=json.loads(self.source.read_text());doc['schema_version']=6
         def strip(item):
@@ -223,4 +249,4 @@ class MigrationTests(unittest.TestCase):
         strip(doc);self.source.write_bytes(sealed(doc))
         migrate_save(self.source,self.output);loaded=load_session(self.output)
         self.assertEqual(loaded._lobby,s._lobby)
-        self.assertEqual(json.loads(self.output.read_text())['schema_version'],7)
+        self.assertEqual(json.loads(self.output.read_text())['schema_version'],8)
