@@ -827,6 +827,27 @@ def verify_study_export(directory: Path, *, workers: int = 1) -> int:
     return total_verified
 
 
+def _validate_compare_row(row: object, label: str) -> str:
+    if not isinstance(row, dict):
+        raise CombatError(f"{label} study_summary.json contains a non-object row")
+    slug = _validate_study_slug(row.get("slug"))
+    players = row.get("players")
+    if type(players) is not int or players not in VALID_PLAYERS:
+        raise CombatError(f"invalid {label} row players for {slug!r}")
+    if not isinstance(row.get("deck"), str) or not isinstance(row.get("policy"), str):
+        raise CombatError(f"invalid {label} row deck/policy for {slug!r}")
+    for key in ("saved_matches", "experimental_seat_wins", "incomplete_matches"):
+        if type(row.get(key)) is not int:
+            raise CombatError(f"invalid {label} row {key!r} for {slug!r}")
+    mean_turns = row.get("mean_turns")
+    if type(mean_turns) not in (int, float) or isinstance(mean_turns, bool):
+        raise CombatError(f"invalid {label} row 'mean_turns' for {slug!r}")
+    wins = row.get("winner_by_seat")
+    if not isinstance(wins, dict) or any(type(wins.get(f"P{i}", 0)) is not int for i in range(1, players + 1)):
+        raise CombatError(f"invalid {label} row 'winner_by_seat' for {slug!r}")
+    return slug
+
+
 def _load_study_summary_for_compare(directory: Path, label: str) -> dict:
     directory = Path(directory)
     summary_path = directory / "study_summary.json"
@@ -841,6 +862,12 @@ def _load_study_summary_for_compare(directory: Path, label: str) -> dict:
     rows = summary.get("rows")
     if not isinstance(rows, list) or not rows:
         raise CombatError(f"{label} study_summary.json must contain a non-empty rows list")
+    totals = summary.get("totals")
+    if not isinstance(totals, dict):
+        raise CombatError(f"{label} study_summary.json is missing a valid totals object")
+    for key in ("saved_matches", "completed_matches", "incomplete_matches", "rules_draws"):
+        if type(totals.get(key)) is not int:
+            raise CombatError(f"{label} study_summary.json has invalid totals.{key}")
     return summary
 
 
@@ -867,13 +894,13 @@ def compare_study_exports(
 
     base_by_slug = {}
     for row in base["rows"]:
-        slug = _validate_study_slug(row.get("slug"))
+        slug = _validate_compare_row(row, "baseline")
         if slug in base_by_slug:
             raise CombatError(f"duplicate slug in baseline study: {slug!r}")
         base_by_slug[slug] = row
     cand_by_slug = {}
     for row in cand["rows"]:
-        slug = _validate_study_slug(row.get("slug"))
+        slug = _validate_compare_row(row, "candidate")
         if slug in cand_by_slug:
             raise CombatError(f"duplicate slug in candidate study: {slug!r}")
         cand_by_slug[slug] = row

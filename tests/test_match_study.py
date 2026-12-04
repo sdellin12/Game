@@ -611,6 +611,30 @@ class MatchStudyTests(unittest.TestCase):
             with self.assertRaises(CombatError):
                 compare_study_exports(base, cand, verify=True, workers=1)
 
+            # Malformed rows (e.g., rows: [null]) fail closed with CombatError in API and exit code 2 in CLI
+            malformed = Path(tmp) / "malformed-study"
+            malformed.mkdir()
+            (malformed / "study_summary.json").write_text(
+                json.dumps({
+                    "kind": "match_study",
+                    "rows": [None],
+                    "totals": {
+                        "saved_matches": 0,
+                        "completed_matches": 0,
+                        "incomplete_matches": 0,
+                        "rules_draws": 0,
+                    },
+                }),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(CombatError, "non-object row"):
+                compare_study_exports(base, malformed)
+            stderr_bad = io.StringIO()
+            with contextlib.redirect_stderr(stderr_bad):
+                bad_rc = cli.main(["compare-studies", "--baseline", str(base), "--candidate", str(malformed)])
+            self.assertEqual(bad_rc, 2)
+            self.assertIn("non-object row", stderr_bad.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
