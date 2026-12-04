@@ -67,7 +67,14 @@ def render_match(app, view):
     if own and not view['result']:
         ttk.Button(actions,text='Pass / continue phase',state='normal' if can_pass else 'disabled',command=lambda:app.send('pass')).pack(side='left',padx=8)
         ttk.Button(actions,text='End turn',state='normal' if can_end else 'disabled',command=lambda:app.send('end_turn')).pack(side='left')
+        hint_button=ttk.Button(actions,text='Hint',state='disabled' if view.get('paused') else 'normal',command=app.request_hint)
+        hint_button.pack(side='left',padx=(8,0))
+        app._hint_button=hint_button
         ttk.Button(actions,text='Concede...',command=app.concede).pack(side='right')
+        if hasattr(app,'hint_var'):
+            hint_label=ttk.Label(app.body,textvariable=app.hint_var,wraplength=880)
+            hint_label.pack(anchor='w',pady=(0,4))
+            app._hint_label=hint_label
     if view['result']:
         ttk.Label(app.body,text='Draw' if view['result']['kind']=='draw' else f"{view['result']['winner']} wins",style='Heading.TLabel').pack(anchor='w')
     navigation=ttk.Frame(app.body);navigation.pack(fill='x',pady=4)

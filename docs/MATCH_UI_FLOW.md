@@ -37,6 +37,14 @@ Session setup is expanded in the lobby and collapses after the match starts. Sav
 Load, Resume and Hide remain outside the collapsed controls. Players can reopen
 setup controls at any point; changing their visibility does not alter the session.
 
+An on-demand **Hint** button appears in the match action bar for the acknowledged
+viewer while the match is active and unpaused. Clicking **Hint** computes one
+optional suggestion and plain-language reason (`src/crucible_play/hint.py`) from
+the viewer's permitted projection only—never reading opponent hands or deck order,
+never auto-selecting cards, targets, or payments, and never submitting commands.
+Any visible hint text clears immediately on Hide, seat change, handoff, or view
+refresh so private hand suggestions never leak across seats.
+
 ## Payment and target review
 The scrollable review shows cost, available ordinary resources, token choices,
 exact total and remaining ordinary resources, with confirmation/cancel below it.

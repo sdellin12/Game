@@ -62,6 +62,7 @@ class PlayWindow:
         self.guide_text=tk.StringVar()
         ttk.Label(self.guide,textvariable=self.guide_text,wraplength=820).pack(anchor='w')
         ttk.Button(self.guide,text='Go to this step',command=self.follow_guide).pack(anchor='w')
+        self.hint_var=tk.StringVar(value='')
         self.body=ttk.Frame(outer);self.body.pack(fill='both',expand=True)
         self.render();self._schedule_bots()
 
@@ -164,8 +165,20 @@ class PlayWindow:
 
     def install_loaded(self, candidate):
         self.session=candidate;self.session.paused=True
+        self.clear_hint()
         self.gate.hide();self._bot_steps=0;self._bot_error=False
         self.count.set(len(candidate.view()['players']));self.computer_mode.set(bool(candidate.bots))
+
+    def clear_hint(self):
+        if hasattr(self,'hint_var'):self.hint_var.set('')
+
+    def request_hint(self):
+        if self.gate.pending or not self.gate.actor:
+            self.clear_hint()
+            return
+        from .hint import format_hint_text, suggest_hint
+        view=self.session.view(self.gate.actor)
+        self.hint_var.set(format_hint_text(suggest_hint(view)))
 
     def resume_game(self):
         self.session.resume();self._bot_error=False;self._bot_steps=0
@@ -173,6 +186,7 @@ class PlayWindow:
         self.render();self._schedule_bots()
 
     def hide(self):
+        self.clear_hint()
         self.close_inspections()
         self.gate.hide();self.notice.set('Public view. Private cards are hidden.');self.render()
 
@@ -190,10 +204,12 @@ class PlayWindow:
 
     def seat(self, actor):
         if actor in self.session.bots:return self.error('Computer hands stay private. Choose a human seat.')
+        self.clear_hint()
         self.close_inspections()
         self.gate.request(actor);self.notice.set(f'Pass the computer to {actor}. Private cards stay hidden until they continue.');self.render()
 
     def unlock(self):
+        self.clear_hint()
         self.gate.unlock();self.notice.set(f'Viewing {self.gate.actor}. Hide the hand before handing over the computer.');self.render()
 
     def error(self, text):
@@ -212,6 +228,7 @@ class PlayWindow:
 
     def render(self):
         # Destroy private widgets and tentative choices on every handoff/refresh.
+        self.clear_hint()
         self._match_navigation={}
         if not self.debug_ui:self.close_inspections()
         for frame in (self.body,self.seatbar):
