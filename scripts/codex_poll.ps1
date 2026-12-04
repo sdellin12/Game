@@ -2,12 +2,12 @@
 .SYNOPSIS
     Zero-token-idle GitHub poller for Codex on SD_Desktop.
 .DESCRIPTION
-    Checks sdellin12/Game via the gh CLI for actionable Codex work (cross-agent
-    structured verdicts on codex/* PRs, antigravity/* PRs needing review on their
-    current head, unblocked ready-for-agent issues, or explicit Next-for-Codex
-    handoffs on Issue #75). Holds an exclusive OS file lock for the entire run
-    (no stale-lock race) and exits 0 silently with zero repo writes and zero LLM
-    tokens when idle or unchanged.
+    Checks sdellin12/Game via the gh CLI for actionable Codex work (tagged
+    cross-agent verdicts on codex/* PRs, antigravity/* PRs needing review on
+    their current head, unblocked ready-for-agent issues, or complete 5-line
+    <!-- HANDOFF --> comments with Next for Codex on Issue #75). Holds an
+    exclusive OS file lock for the entire run and exits 0 silently with zero
+    repo writes and zero LLM tokens when idle or unchanged.
 .EXAMPLE
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\codex_poll.ps1 -DryRun
 .EXAMPLE
@@ -89,35 +89,61 @@ function Get-StructuredVerdict {
     return $null
 }
 
-function Get-CrossAgentVerdict {
+function Get-LatestCrossAgentVerdict {
     param(
         [object]$Pr,
-        [object]$Comment,
-        [string]$ExpectedReviewer
+        [string]$ExpectedReviewer,
+        [Nullable[DateTimeOffset]]$LatestCommitDate
     )
-    if ($null -eq $Comment) {
-        return $null
-    }
-    $body = [string]$Comment.body
-    $verdict = Get-StructuredVerdict -Body $body
-    if ($null -eq $verdict) {
-        return $null
-    }
-
-    # Check explicit reviewer tag first (required when both agents share one GitHub account).
-    if ($body -match "(?i)<!--\s*REVIEWER:\s*(antigravity|codex)\s*-->") {
-        $taggedReviewer = $Matches[1].ToLowerInvariant()
-        if ($taggedReviewer -eq $ExpectedReviewer.ToLowerInvariant()) {
-            return $verdict
+    $comments = @($Pr.comments)
+    for ($i = $comments.Count - 1; $i -ge 0; $i--) {
+        $comment = $comments[$i]
+        if ($null -ne $LatestCommitDate -and $comment.createdAt) {
+            $commentDate = [DateTimeOffset]::Parse([string]$comment.createdAt)
+            if ($commentDate -lt $LatestCommitDate) {
+                break
+            }
         }
-        return $null
+        $body = [string]$comment.body
+        $verdict = Get-StructuredVerdict -Body $body
+        if ($null -eq $verdict) {
+            continue
+        }
+        # Require explicit reviewer tag matching ExpectedReviewer (fail closed on untagged/self-authored verdicts).
+        if ($body -match "(?i)<!--\s*REVIEWER:\s*(antigravity|codex)\s*-->") {
+            if ($Matches[1].ToLowerInvariant() -eq $ExpectedReviewer.ToLowerInvariant()) {
+                return @{
+                    Verdict   = $verdict
+                    CommentId = [string]$comment.id
+                }
+            }
+        }
     }
+    return $null
+}
 
-    # Fallback: accept untagged verdict only if posted by a distinct GitHub account.
-    $prAuthor = if ($Pr.author -and $Pr.author.login) { [string]$Pr.author.login } else { "" }
-    $commentAuthor = if ($Comment.author -and $Comment.author.login) { [string]$Comment.author.login } else { "" }
-    if ($prAuthor -and $commentAuthor -and ($commentAuthor -ne $prAuthor)) {
-        return $verdict
+function Get-LatestHandoff {
+    param([object[]]$Comments)
+    for ($i = $Comments.Count - 1; $i -ge 0; $i--) {
+        $comment = $Comments[$i]
+        $body = [string]$comment.body
+        if ($body -notmatch "(?i)<!--\s*HANDOFF\s*-->") {
+            continue
+        }
+        $hasAgent = $body -match "(?im)^\s*-\s*\*\*Agent:\*\*\s*(antigravity|codex)\s*$"
+        $agent = if ($hasAgent) { $Matches[1].ToLowerInvariant() } else { "" }
+        $hasDone = $body -match "(?im)^\s*-\s*\*\*Done:\*\*\s*\S"
+        $hasNextCodex = $body -match "(?im)^\s*-\s*\*\*Next for Codex:\*\*\s*(.+)$"
+        $nextCodex = if ($hasNextCodex) { $Matches[1].Trim() } else { "" }
+        $hasNextAg = $body -match "(?im)^\s*-\s*\*\*Next for Antigravity:\*\*\s*\S"
+        $hasNotes = $body -match "(?im)^\s*-\s*\*\*Notes:\*\*\s*\S"
+        if ($hasAgent -and $hasDone -and $hasNextCodex -and $hasNextAg -and $hasNotes) {
+            return @{
+                CommentId = [string]$comment.id
+                Agent     = $agent
+                NextCodex = $nextCodex
+            }
+        }
     }
     return $null
 }
@@ -145,11 +171,10 @@ try {
 
         $actionable = New-Object System.Collections.Generic.List[string]
 
-        # 1. Check open PRs with current-head awareness and cross-agent verdict verification
+        # 1. Check open PRs using latest tagged cross-agent verdict on the current head
         foreach ($pr in $prs) {
             $labelNames = @($pr.labels | ForEach-Object { $_.name })
             $headOid = [string]$pr.headRefOid
-            $lastComment = if ($pr.comments.Count -gt 0) { $pr.comments[$pr.comments.Count - 1] } else { $null }
 
             $latestCommitDate = $null
             if ($pr.commits.Count -gt 0) {
@@ -158,26 +183,18 @@ try {
                     $latestCommitDate = [DateTimeOffset]::Parse([string]$lastCommit.committedDate)
                 }
             }
-            $lastCommentDate = $null
-            if ($lastComment -and $lastComment.createdAt) {
-                $lastCommentDate = [DateTimeOffset]::Parse([string]$lastComment.createdAt)
-            }
-            $commitNewerThanComment = ($null -ne $latestCommitDate) -and (
-                ($null -eq $lastCommentDate) -or ($latestCommitDate -gt $lastCommentDate)
-            )
 
             if ($pr.headRefName -like "codex/*") {
-                # Only trigger on a cross-agent Antigravity verdict on or after the latest commit.
-                $verdict = Get-CrossAgentVerdict -Pr $pr -Comment $lastComment -ExpectedReviewer "antigravity"
-                if ($null -ne $verdict -and -not $commitNewerThanComment) {
-                    $actionable.Add("codex-pr#$($pr.number):$($verdict):$($headOid):$($lastComment.id)")
+                # Trigger on latest tagged Antigravity verdict on/after the current head commit.
+                $verdictInfo = Get-LatestCrossAgentVerdict -Pr $pr -ExpectedReviewer "antigravity" -LatestCommitDate $latestCommitDate
+                if ($null -ne $verdictInfo) {
+                    $actionable.Add("codex-pr#$($pr.number):$($verdictInfo.Verdict):$($headOid):$($verdictInfo.CommentId)")
                 }
             } elseif ($pr.headRefName -like "antigravity/*" -and ($labelNames -contains "needs-review")) {
-                # Needs Codex review if no Codex verdict on the current head yet.
-                $codexVerdict = Get-CrossAgentVerdict -Pr $pr -Comment $lastComment -ExpectedReviewer "codex"
-                if ($null -eq $codexVerdict -or $commitNewerThanComment) {
-                    $marker = if ($lastComment) { $lastComment.id } else { "none" }
-                    $actionable.Add("review-pr#$($pr.number):$($headOid):$($marker)")
+                # Needs Codex review if no tagged Codex verdict exists on/after the current head commit.
+                $codexVerdict = Get-LatestCrossAgentVerdict -Pr $pr -ExpectedReviewer "codex" -LatestCommitDate $latestCommitDate
+                if ($null -eq $codexVerdict) {
+                    $actionable.Add("review-pr#$($pr.number):$($headOid)")
                 }
             }
         }
@@ -206,16 +223,11 @@ try {
             }
         }
 
-        # 4. Check Coordination Board #75 latest handoff for explicit Next for Codex
-        if ($board.comments.Count -gt 0) {
-            $latestBoard = $board.comments[$board.comments.Count - 1]
-            $body = [string]$latestBoard.body
-            if ($body -match "(?i)-\s*\*\*Agent:\*\*\s*antigravity" -and
-                $body -match "(?i)-\s*\*\*Next for Codex:\*\*\s*(.+)") {
-                $nextLine = $Matches[1].Trim()
-                if ($nextLine -and ($nextLine -notmatch "(?i)^none\.?$")) {
-                    $actionable.Add("board#$($BoardIssue):$($latestBoard.id)")
-                }
+        # 4. Check Coordination Board #75 for latest complete 5-line <!-- HANDOFF --> from Antigravity
+        $handoff = Get-LatestHandoff -Comments @($board.comments)
+        if ($null -ne $handoff -and $handoff.Agent -eq "antigravity") {
+            if ($handoff.NextCodex -and ($handoff.NextCodex -notmatch "(?i)^none\.?$")) {
+                $actionable.Add("board#$($BoardIssue):$($handoff.CommentId)")
             }
         }
 
