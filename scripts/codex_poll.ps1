@@ -2,12 +2,13 @@
 .SYNOPSIS
     Zero-token-idle GitHub poller for Codex on SD_Desktop.
 .DESCRIPTION
-    Checks sdellin12/Game via the gh CLI for actionable Codex work (approved codex/* PRs
-    to merge, REQUEST_CHANGES on codex/* PRs, antigravity/* PRs needing review, unblocked
-    ready-for-agent issues, or explicit Next-for-Codex handoffs on Issue #75).
-    Exits 0 immediately without invoking Codex when no actionable state has changed.
+    Checks sdellin12/Game via the gh CLI for actionable Codex work (structured
+    verdicts on codex/* PRs, antigravity/* PRs needing review on their current
+    head, unblocked ready-for-agent issues, or explicit Next-for-Codex handoffs
+    on Issue #75). Exits 0 silently with zero repo writes and zero LLM tokens
+    when idle or unchanged.
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\codex_poll.ps1 -DryRun
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\codex_poll.ps1 -DryRun
 .EXAMPLE
     # Windows Task Scheduler (every 20 minutes):
     # Program: powershell.exe
@@ -54,22 +55,78 @@ function Get-Sha256 {
     }
 }
 
-# Prevent overlapping runs (clear stale lock older than 45 minutes)
-if (Test-Path $LockPath) {
-    $age = (Get-Date) - (Get-Item $LockPath).LastWriteTime
-    if ($age.TotalMinutes -lt 45) {
-        Write-Log "SKIP: previous codex_poll run is still active (lock age $([int]$age.TotalMinutes)m)."
-        exit 0
+function Try-AcquireLock {
+    param([string]$Path)
+    for ($attempt = 0; $attempt -lt 2; $attempt++) {
+        try {
+            $stream = [System.IO.File]::Open(
+                $Path,
+                [System.IO.FileMode]::CreateNew,
+                [System.IO.FileAccess]::Write,
+                [System.IO.FileShare]::None
+            )
+            try {
+                $payload = [System.Text.Encoding]::ASCII.GetBytes("$PID")
+                $stream.Write($payload, 0, $payload.Length)
+                $stream.Flush()
+            } finally {
+                $stream.Dispose()
+            }
+            return $true
+        } catch [System.IO.IOException] {
+            # Lock exists: inspect owner PID before ever treating it as stale.
+            $existingRaw = ""
+            try {
+                $existingRaw = (Get-Content -Path $Path -Raw -ErrorAction Stop).Trim()
+            } catch {
+                $existingRaw = ""
+            }
+            $existingPid = 0
+            if ([int]::TryParse($existingRaw, [ref]$existingPid) -and $existingPid -gt 0) {
+                $proc = Get-Process -Id $existingPid -ErrorAction SilentlyContinue
+                if ($null -ne $proc) {
+                    return $false
+                }
+            } else {
+                # Unreadable/empty lock: wait until at least 5 minutes old before clearing.
+                try {
+                    $age = (Get-Date) - (Get-Item -Path $Path -ErrorAction Stop).LastWriteTime
+                    if ($age.TotalMinutes -lt 5) {
+                        return $false
+                    }
+                } catch {
+                    return $false
+                }
+            }
+            Remove-Item -Path $Path -Force -ErrorAction SilentlyContinue
+        }
     }
-    Remove-Item -Path $LockPath -Force -ErrorAction SilentlyContinue
+    return $false
 }
 
-Set-Content -Path $LockPath -Value $PID -Encoding ASCII
+function Get-StructuredVerdict {
+    param([string]$Body)
+    if ([string]::IsNullOrWhiteSpace($Body)) {
+        return $null
+    }
+    if ($Body -match "(?im)^\s*(\*\*)?Verdict:(\*\*)?\s*`?(APPROVE|REQUEST_CHANGES)`?\b") {
+        return $Matches[3].ToUpperInvariant()
+    }
+    if ($Body -match "(?im)^\s*(APPROVE|REQUEST_CHANGES)\s*[-:]") {
+        return $Matches[1].ToUpperInvariant()
+    }
+    return $null
+}
+
+if (-not (Try-AcquireLock -Path $LockPath)) {
+    exit 0
+}
+
 try {
     Push-Location $RepoPath
     try {
         # Fetch GitHub state using gh CLI (0 LLM tokens)
-        $prsRaw = & gh pr list --repo $Repo --state open --json number,title,headRefName,labels,updatedAt,comments 2>&1
+        $prsRaw = & gh pr list --repo $Repo --state open --json number,title,headRefName,headRefOid,labels,updatedAt,comments,commits 2>&1
         if ($LASTEXITCODE -ne 0) { throw "gh pr list failed: $prsRaw" }
         $issuesRaw = & gh issue list --repo $Repo --state open --json number,title,labels,updatedAt 2>&1
         if ($LASTEXITCODE -ne 0) { throw "gh issue list failed: $issuesRaw" }
@@ -82,23 +139,39 @@ try {
 
         $actionable = New-Object System.Collections.Generic.List[string]
 
-        # 1. Check codex/* PRs for Antigravity verdict (APPROVE / REQUEST_CHANGES)
+        # 1. Check open PRs with current-head awareness and structured verdicts
         foreach ($pr in $prs) {
             $labelNames = @($pr.labels | ForEach-Object { $_.name })
+            $headOid = [string]$pr.headRefOid
             $lastComment = if ($pr.comments.Count -gt 0) { $pr.comments[$pr.comments.Count - 1] } else { $null }
             $lastBody = if ($lastComment) { [string]$lastComment.body } else { "" }
+            $verdict = Get-StructuredVerdict -Body $lastBody
+
+            $latestCommitDate = $null
+            if ($pr.commits.Count -gt 0) {
+                $lastCommit = $pr.commits[$pr.commits.Count - 1]
+                if ($lastCommit.committedDate) {
+                    $latestCommitDate = [DateTimeOffset]::Parse([string]$lastCommit.committedDate)
+                }
+            }
+            $lastCommentDate = $null
+            if ($lastComment -and $lastComment.createdAt) {
+                $lastCommentDate = [DateTimeOffset]::Parse([string]$lastComment.createdAt)
+            }
+            $commitNewerThanComment = ($null -ne $latestCommitDate) -and (
+                ($null -eq $lastCommentDate) -or ($latestCommitDate -gt $lastCommentDate)
+            )
 
             if ($pr.headRefName -like "codex/*") {
-                if ($lastBody -match "(?i)\b(APPROVE|REQUEST_CHANGES)\b") {
-                    $actionable.Add("codex-pr#$($pr.number):$($Matches[1].ToUpper()):$($lastComment.id)")
+                # Only trigger on a structured verdict that is on or after the latest commit.
+                if ($null -ne $verdict -and -not $commitNewerThanComment) {
+                    $actionable.Add("codex-pr#$($pr.number):$($verdict):$($headOid):$($lastComment.id)")
                 }
             } elseif ($pr.headRefName -like "antigravity/*" -and ($labelNames -contains "needs-review")) {
-                # Needs Codex review if no comment yet or latest comment is not a Codex verdict
-                $alreadyVerdict = ($lastBody -match "(?i)(^|\n)\s*(\*\*)?Verdict:(\*\*)?\s*\`?(APPROVE|REQUEST_CHANGES)\`?\b") -or
-                                  ($lastBody -match "(?i)^\s*(APPROVE|REQUEST_CHANGES)\s*[—\-:]")
-                if (-not $alreadyVerdict) {
-                    $marker = if ($lastComment) { $lastComment.id } else { $pr.updatedAt }
-                    $actionable.Add("review-pr#$($pr.number):$marker")
+                # Needs Codex review if no verdict yet, or a newer commit/author reply arrived after the last verdict.
+                if ($null -eq $verdict -or $commitNewerThanComment) {
+                    $marker = if ($lastComment) { $lastComment.id } else { "none" }
+                    $actionable.Add("review-pr#$($pr.number):$($headOid):$($marker)")
                 }
             }
         }
@@ -108,7 +181,7 @@ try {
             (@($_.labels | ForEach-Object { $_.name }) -contains "in-progress:codex")
         })
 
-        # 3. Check unblocked ready-for-agent issues when Codex is idle
+        # 3. Check unblocked ready-for-agent issues when Codex is idle (fail closed on API error)
         if ($codexInProgress.Count -eq 0) {
             foreach ($issue in $issues) {
                 if ($issue.number -eq $BoardIssue) { continue }
@@ -119,8 +192,8 @@ try {
                     -not ($l -contains "in-progress:codex") -and
                     -not ($l -contains "needs-review") -and
                     -not ($l -contains "ready-for-human")) {
-                    $blockedBy = (& gh api "repos/$Repo/issues/$($issue.number)" --jq ".issue_dependencies_summary.blocked_by" 2>$null)
-                    if ([string]$blockedBy -eq "0" -or [string]::IsNullOrWhiteSpace($blockedBy)) {
+                    $blockedOut = & gh api "repos/$Repo/issues/$($issue.number)" --jq ".issue_dependencies_summary.blocked_by" 2>&1
+                    if ($LASTEXITCODE -eq 0 -and ([string]$blockedOut).Trim() -eq "0") {
                         $actionable.Add("claim-issue#$($issue.number):$($issue.updatedAt)")
                     }
                 }
@@ -140,25 +213,24 @@ try {
             }
         }
 
+        # Silent zero-change exit when idle
         if ($actionable.Count -eq 0) {
-            Write-Log "IDLE: no actionable Codex work on $Repo."
             exit 0
         }
 
         $fingerprint = Get-Sha256 (($actionable | Sort-Object) -join "|")
         $previous = if (Test-Path $StatePath) { (Get-Content -Path $StatePath -Raw).Trim() } else { "" }
         if (-not $Force -and $fingerprint -eq $previous) {
-            Write-Log "SKIP: actionable state unchanged ($fingerprint)."
             exit 0
         }
 
         $summary = ($actionable -join ", ")
-        Write-Log "ACTIONABLE: $summary"
-
         if ($DryRun) {
-            Write-Log "DRY-RUN: would invoke '$CodexCommand exec' for [$summary]."
+            Write-Output "DRY-RUN: actionable [$summary] (fingerprint $fingerprint)."
             exit 0
         }
+
+        Write-Log "ACTIONABLE: $summary"
 
         $prompt = @"
 Scheduled multi-agent turn for Codex on $Repo (SD_Desktop).
@@ -174,7 +246,13 @@ Execute in priority order:
 1. Check open codex/* PRs: merge any APPROVED by Antigravity (gh pr merge <pr> --merge --delete-branch) and fast-forward main; address any REQUEST_CHANGES.
 2. Review any open antigravity/* PRs labeled needs-review (run focused tests + py -3 scripts/audit_docs.py + git diff --check, then post one concise APPROVE or REQUEST_CHANGES comment).
 3. If you have no in-progress:codex issue and an unblocked ready-for-agent issue exists (excluding #$BoardIssue), claim it with in-progress:codex on codex/issue-<n>-<slug>, implement, test, and open a needs-review PR.
-4. If you took any action, post one concise <!-- HANDOFF --> comment on #$BoardIssue stating Done, Next for Codex, Next for Antigravity, and Notes. Do not post if no action was taken.
+4. If you took any action, post one comment on #$BoardIssue using this exact 5-line format (do not post if no action was taken):
+<!-- HANDOFF -->
+- **Agent:** codex
+- **Done:** <PR/commit/verdict>
+- **Next for Codex:** <PR to review/merge, issue to claim, or none>
+- **Next for Antigravity:** <PR to review/merge, issue to claim, or none>
+- **Notes:** <sequencing/conflict notes or none>
 "@
 
         & $CodexCommand exec --cd $RepoPath $prompt 2>&1 | Tee-Object -FilePath $LogPath -Append
