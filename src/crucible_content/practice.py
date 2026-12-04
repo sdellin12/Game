@@ -3,6 +3,7 @@ from dataclasses import dataclass, asdict, replace
 import hashlib
 import json
 from pathlib import Path
+import sys
 from crucible_core.leaders import LeaderAbility, LeaderDefinition
 from crucible_core.cards import CardDefinition,TriggeredAbility
 from crucible_core.match import (DamagePlayer, HealPlayer, DrawCards, DestroyCreature, ReturnCreatureToHand, ExileCreature, RecoverDiscardCard,
@@ -99,10 +100,21 @@ def validate_pack(pack):
 def discard_draw_pack():
     """Opt-in package; preserve the original v9 control and its frozen saves."""
     pack=practice_pack()
-    proposal=json.loads((Path(__file__).resolve().parents[2]/'design/packages/discard_draw.json').read_text(encoding='utf-8'))
+    proposal=json.loads(_discard_draw_data_path().read_text(encoding='utf-8'))
     additions=tuple(PackCard(c['name'],c['color'],CardDefinition(c['key'],'action',c['cost'],
         ((DiscardThenDraw if c['discard_before_draw'] else DrawCards)('$controller',c['draw']),))) for c in proposal['cards'])
     return validate_pack(replace(pack,pack_id='crucible-discard-draw',version=1,cards=tuple(c for c in pack.cards if c.definition.key not in ('beacon-04','beacon-05','beacon-06'))+additions))
+
+
+def _discard_draw_data_path():
+    """Find package data in a checkout or in a PyInstaller bundle."""
+    repository_path=Path(__file__).resolve().parents[2]/'design/packages/discard_draw.json'
+    if repository_path.is_file():return repository_path
+    bundle_root=getattr(sys,'_MEIPASS',None)
+    if bundle_root is not None:
+        bundled_path=Path(bundle_root)/'design/packages/discard_draw.json'
+        if bundled_path.is_file():return bundled_path
+    return repository_path
 
 
 def pack_hash(pack):

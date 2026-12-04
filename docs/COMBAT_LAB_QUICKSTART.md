@@ -314,15 +314,18 @@ py -3 -m venv .venv-build
 ```
 
 Build dependencies are isolated; runtime has no per-simulation services. The
-bundle contains the app, candidate profile JSON, Python and Tk, not the reference
-corpora. PyInstaller one-folder distribution documentation:
+bundle includes the app, candidate profile JSON, discard-draw package data,
+Python and Tk, plus the core/content/play modules required by Full-match batch
+and report verification. It does not include the reference corpora. PyInstaller
+one-folder distribution documentation:
 https://pyinstaller.org/en/stable/usage.html
 
 Source and frozen engine hashes can differ: use a new checkpoint for the packaged
 build and inspect its reports with that same build. Keep old source/build copies
 for old replays. Never edit hashes to force compatibility. Checkpoint schema is
 unchanged. The app is unsigned, with no installer or automatic updates. It was
-tested on this Windows machine, not a clean machine without Python installed.
+tested on this Windows machine; clean-machine testing without Python installed
+remains unverified.
 
 
 ## Group condition presets and joint outcomes
