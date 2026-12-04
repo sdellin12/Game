@@ -5,6 +5,8 @@ import html
 import io
 import json
 from pathlib import Path
+import shutil
+import uuid
 
 from crucible_core import CombatError
 from crucible_core.coverage import MATCH_COVERAGE
@@ -90,7 +92,9 @@ def render_study_markdown(summary: dict) -> str:
         f"- Seeds per config: `{params['seeds']}` | "
         f"Command limit: `{params['command_limit']}` | "
         f"Workers: `{params['workers']}`",
-        f"- Completed: **{totals['completed_matches']}/{totals['requested_matches']}** | "
+        f"- Status: **{summary.get('run_status', 'completed')}** | "
+        f"Saved: **{totals['saved_matches']}/{totals['requested_matches']}** | "
+        f"Completed: **{totals['completed_matches']}/{totals['requested_matches']}** | "
         f"Incomplete: **{totals['incomplete_matches']}** | "
         f"Rules draws: **{totals['rules_draws']}**",
     ]
@@ -235,7 +239,9 @@ def render_study_html(summary: dict) -> str:
         f"Players: <code>{players_str}</code> | Decks: <code>{decks_str}</code> | "
         f"Policies: <code>{policies_str}</code> | Seeds: <code>{params['seeds']}</code> | "
         f"Command limit: <code>{params['command_limit']}</code> | Workers: <code>{params['workers']}</code></p>"
-        f"<p>Completed: <strong>{totals['completed_matches']}/{totals['requested_matches']}</strong> | "
+        f"<p>Status: <strong>{html.escape(str(summary.get('run_status', 'completed')))}</strong> | "
+        f"Saved: <strong>{totals['saved_matches']}/{totals['requested_matches']}</strong> | "
+        f"Completed: <strong>{totals['completed_matches']}/{totals['requested_matches']}</strong> | "
         f"Incomplete: <strong>{totals['incomplete_matches']}</strong> | "
         f"Rules draws: <strong>{totals['rules_draws']}</strong></p>"
         f"{verify_line}"
@@ -254,6 +260,96 @@ def render_study_html(summary: dict) -> str:
     )
 
 
+VALID_STUDY_RUN_STATUSES = ("completed", "paused", "cancelled", "incomplete")
+
+
+def _read_study_control(control) -> str | None:
+    if control is None:
+        return None
+    value = control()
+    if value is None:
+        return None
+    if value not in ("pause", "cancel"):
+        raise CombatError("control callback must return None, 'pause', or 'cancel'")
+    return value
+
+
+def _validate_resume_directory(
+    output: Path,
+    *,
+    players: tuple[int, ...],
+    decks: tuple[str, ...],
+    policies: tuple[str, ...],
+    seeds: int,
+    command_limit: int,
+) -> None:
+    if not output.is_dir():
+        raise CombatError("resume target exists and is not a directory")
+    summary_path = output / "study_summary.json"
+    if not summary_path.is_file():
+        raise CombatError("cannot resume study: study_summary.json not found")
+    try:
+        prior = json.loads(summary_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise CombatError(f"cannot resume study: invalid study_summary.json: {exc}") from exc
+    if not isinstance(prior, dict) or prior.get("kind") != "match_study":
+        raise CombatError("cannot resume study: directory is not a match_study export")
+    if prior.get("coverage_version") != MATCH_COVERAGE["version"]:
+        raise CombatError(
+            f"cannot resume study: coverage version mismatch "
+            f"(expected {MATCH_COVERAGE['version']}, got {prior.get('coverage_version')!r})"
+        )
+    prior_params = prior.get("parameters")
+    if not isinstance(prior_params, dict):
+        raise CombatError("cannot resume study: missing parameters in study_summary.json")
+    expected_params = {
+        "players": list(players),
+        "decks": list(decks),
+        "policies": list(policies),
+        "seeds": seeds,
+        "command_limit": command_limit,
+    }
+    for key, expected_value in expected_params.items():
+        if prior_params.get(key) != expected_value:
+            raise CombatError(
+                f"cannot resume study: parameter {key!r} mismatch "
+                f"(prior {prior_params.get(key)!r} != requested {expected_value!r})"
+            )
+
+
+def _export_config_report_safe(
+    records: list[dict],
+    config_out: Path,
+    experiment: str,
+    *,
+    progress: dict,
+    replace_existing: bool,
+) -> None:
+    if not replace_existing or not config_out.exists():
+        export_match_report(records, config_out, experiment, progress=progress)
+        return
+    token = uuid.uuid4().hex
+    staging = config_out.parent / f".{config_out.name}.tmp-{token}"
+    backup = config_out.parent / f".{config_out.name}.bak-{token}"
+    moved_old = False
+    try:
+        export_match_report(records, staging, experiment, progress=progress)
+        config_out.rename(backup)
+        moved_old = True
+        staging.rename(config_out)
+        shutil.rmtree(backup, ignore_errors=True)
+    except Exception:
+        if moved_old and not config_out.exists() and backup.exists():
+            try:
+                backup.rename(config_out)
+            except OSError:
+                pass
+        raise
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+
+
 def run_match_study(
     output: Path,
     *,
@@ -264,8 +360,11 @@ def run_match_study(
     command_limit: int = 4000,
     workers: int = 1,
     verify: bool = False,
+    resume: bool = False,
+    control=None,
+    progress=None,
 ) -> dict:
-    """Run a deterministic multi-config full-match study and export aggregate summaries."""
+    """Run or resume a deterministic multi-config full-match study and export aggregate summaries."""
     if not players or any(type(p) is not int or p not in VALID_PLAYERS for p in players):
         raise CombatError(f"players must be non-empty integers from {VALID_PLAYERS}")
     if len(set(players)) != len(players):
@@ -284,10 +383,28 @@ def run_match_study(
         raise CombatError("command_limit must be a positive integer")
     if type(workers) is not int or workers < 1:
         raise CombatError("workers must be a positive integer")
-    if output.exists():
-        raise CombatError("output already exists; choose a new directory")
+    if type(verify) is not bool:
+        raise CombatError("verify must be a boolean")
+    if type(resume) is not bool:
+        raise CombatError("resume must be a boolean")
 
-    output.mkdir(parents=True)
+    output = Path(output)
+    if resume:
+        if not output.exists():
+            raise CombatError("cannot resume study: output directory does not exist")
+        _validate_resume_directory(
+            output,
+            players=players,
+            decks=decks,
+            policies=policies,
+            seeds=seeds,
+            command_limit=command_limit,
+        )
+    else:
+        if output.exists():
+            raise CombatError("output already exists; choose a new directory")
+        output.mkdir(parents=True)
+
     seed_names = [f"match-{i}" for i in range(seeds)]
     rows: list[dict] = []
     agg_by_players: dict[str, dict] = {
@@ -299,6 +416,8 @@ def run_match_study(
         }
         for p in players
     }
+
+    stop_status: str | None = None
 
     for p in players:
         for deck in decks:
@@ -313,18 +432,62 @@ def run_match_study(
                     policy=policy,
                     command_limit=command_limit,
                 )
-                records = run_match_batch(ckpt, jobs, limit=len(jobs), workers=workers)
-                progress = match_checkpoint_status(ckpt)
-                progress.update(
+
+                if stop_status is None:
+                    req = _read_study_control(control)
+                    if req is not None:
+                        stop_status = "paused" if req == "pause" else "cancelled"
+                        if progress is not None:
+                            progress({"status": stop_status, "slug": slug})
+
+                cfg_stop: str | None = stop_status
+                if stop_status is None:
+                    def _child_progress(event, _slug=slug):
+                        nonlocal stop_status, cfg_stop
+                        if event.get("status") in ("paused", "cancelled"):
+                            stop_status = event["status"]
+                            cfg_stop = event["status"]
+                        if progress is not None:
+                            progress({**event, "slug": _slug})
+
+                    records = run_match_batch(
+                        ckpt,
+                        jobs,
+                        limit=len(jobs),
+                        progress=_child_progress,
+                        control=control,
+                        workers=workers,
+                    )
+                    cfg_progress = match_checkpoint_status(ckpt)
+                elif ckpt.is_file():
+                    # Validate existing checkpoint and read already-saved records without running new jobs.
+                    records = run_match_batch(
+                        ckpt,
+                        jobs,
+                        limit=len(jobs),
+                        control=lambda: "pause",
+                        workers=1,
+                    )
+                    cfg_progress = match_checkpoint_status(ckpt)
+                else:
+                    records = []
+                    cfg_progress = {
+                        "completed_matches": 0,
+                        "error_attempts": 0,
+                        "failed_jobs_pending_retry": 0,
+                    }
+
+                cfg_progress.update(
                     requested_jobs=len(jobs),
                     pending_jobs=len(jobs) - len(records),
-                    run_status="completed" if len(records) == len(jobs) else "incomplete",
+                    run_status=cfg_stop or ("completed" if len(records) == len(jobs) else "incomplete"),
                 )
-                export_match_report(
+                _export_config_report_safe(
                     records,
                     config_out,
                     f"matches {p}p {deck} ({policy})",
-                    progress=progress,
+                    progress=cfg_progress,
+                    replace_existing=resume,
                 )
                 verified_count = (
                     verify_match_export(config_out, workers=workers) if verify else None
@@ -348,7 +511,7 @@ def run_match_study(
                     "winner_by_seat": seat_wins,
                     "mean_turns": cfg_summary["turn_stats"]["mean"],
                     "verified_matches": verified_count,
-                    "failed_jobs_pending_retry": progress["failed_jobs_pending_retry"],
+                    "failed_jobs_pending_retry": cfg_progress["failed_jobs_pending_retry"],
                 }
                 rows.append(row)
                 bucket = agg_by_players[str(p)]
@@ -368,9 +531,20 @@ def run_match_study(
         "verified_matches": sum(r["verified_matches"] for r in rows) if verify else None,
         "failed_jobs_pending_retry": sum(r["failed_jobs_pending_retry"] for r in rows),
     }
+    if stop_status is not None:
+        run_status = stop_status
+    elif (
+        totals["saved_matches"] == totals["requested_matches"]
+        and totals["failed_jobs_pending_retry"] == 0
+    ):
+        run_status = "completed"
+    else:
+        run_status = "incomplete"
+
     study_summary = {
         "kind": "match_study",
         "coverage_version": MATCH_COVERAGE["version"],
+        "run_status": run_status,
         "parameters": {
             "players": list(players),
             "decks": list(decks),
@@ -432,6 +606,8 @@ def verify_study_export(directory: Path, *, workers: int = 1) -> int:
             f"study coverage version mismatch: expected {MATCH_COVERAGE['version']}, "
             f"got {summary.get('coverage_version')!r}"
         )
+    if "run_status" in summary and summary["run_status"] not in VALID_STUDY_RUN_STATUSES:
+        raise CombatError(f"study_summary.json has invalid run_status: {summary['run_status']!r}")
 
     params = summary.get("parameters")
     if not isinstance(params, dict) or not isinstance(params.get("verify"), bool):
@@ -479,6 +655,7 @@ def verify_study_export(directory: Path, *, workers: int = 1) -> int:
         raise CombatError("study_summary.json must contain a non-empty rows list")
 
     seen_slugs: set[str] = set()
+    child_run_statuses: list[str] = []
     expected_agg: dict[str, dict] = {}
     total_verified = 0
 
@@ -538,6 +715,24 @@ def verify_study_export(directory: Path, *, workers: int = 1) -> int:
                 checks["requested_matches"] = cfg_progress["requested_jobs"]
             if "failed_jobs_pending_retry" in cfg_progress:
                 checks["failed_jobs_pending_retry"] = cfg_progress["failed_jobs_pending_retry"]
+            if "run_status" in cfg_progress:
+                child_status = cfg_progress["run_status"]
+                if child_status not in VALID_STUDY_RUN_STATUSES:
+                    raise CombatError(f"invalid child run_status in {slug}: {child_status!r}")
+                req_jobs = cfg_progress.get("requested_jobs", row["requested_matches"])
+                failed_jobs = cfg_progress.get("failed_jobs_pending_retry", row["failed_jobs_pending_retry"])
+                if "pending_jobs" in cfg_progress and cfg_progress["pending_jobs"] != req_jobs - verified_count:
+                    raise CombatError(f"child pending_jobs mismatch in {slug}")
+                child_done = verified_count == req_jobs and failed_jobs == 0
+                if child_done and child_status != "completed":
+                    raise CombatError(
+                        f"child run_status {child_status!r} in {slug} contradicts completed progress"
+                    )
+                if not child_done and child_status == "completed":
+                    raise CombatError(
+                        f"child run_status 'completed' in {slug} contradicts incomplete progress"
+                    )
+                child_run_statuses.append(child_status)
         if verified_count != cfg_summary["total_matches"]:
             raise CombatError(f"verified match count mismatch in {slug}")
         for field, expected_value in checks.items():
@@ -578,6 +773,23 @@ def verify_study_export(directory: Path, *, workers: int = 1) -> int:
         raise CombatError("study_summary.json totals do not match verified configuration summaries")
     if summary.get("aggregate_wins_by_players") != expected_agg:
         raise CombatError("study_summary.json aggregate_wins_by_players does not match verified rows")
+    if "run_status" in summary:
+        if "cancelled" in child_run_statuses:
+            expected_run_status = "cancelled"
+        elif "paused" in child_run_statuses:
+            expected_run_status = "paused"
+        elif (
+            expected_totals["saved_matches"] == expected_totals["requested_matches"]
+            and expected_totals["failed_jobs_pending_retry"] == 0
+        ):
+            expected_run_status = "completed"
+        else:
+            expected_run_status = "incomplete"
+        if summary["run_status"] != expected_run_status:
+            raise CombatError(
+                f"study_summary.json run_status {summary['run_status']!r} does not match "
+                f"verified configuration progress ({expected_run_status!r})"
+            )
 
     md_path = directory / "study_summary.md"
     if not md_path.is_file():

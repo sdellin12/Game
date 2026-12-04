@@ -369,6 +369,191 @@ class MatchStudyTests(unittest.TestCase):
             self.assertEqual(verify_study_export(out, workers=1), 4)
             self.assertEqual(render_study_csv(summary), orig_csv)
 
+    def test_study_pause_and_resume_reuses_checkpoints_without_recomputation(self):
+        import sqlite3
+        from contextlib import closing
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "resumable-study"
+            # Pause after config 1 finishes (config 1 has 2 matches -> 2 job completions + control checks)
+            # Trigger pause right before config 2 starts.
+            ctrl_file = Path(tmp) / "control.txt"
+            configs_seen = []
+
+            def pause_after_first_config():
+                if (out / "p2-control-baseline" / "summary.json").is_file():
+                    return "pause"
+                return None
+
+            paused = run_match_study(
+                out,
+                players=(2,),
+                decks=("control", "package"),
+                policies=("baseline",),
+                seeds=1,
+                command_limit=50,
+                workers=1,
+                verify=True,
+                control=pause_after_first_config,
+                progress=configs_seen.append,
+            )
+            self.assertEqual(paused["run_status"], "paused")
+            self.assertEqual(paused["totals"]["saved_matches"], 2)
+            self.assertEqual(paused["totals"]["requested_matches"], 4)
+            self.assertEqual(verify_study_export(out, workers=1), 2)
+            self.assertIn("Status: **paused**", (out / "study_summary.md").read_text(encoding="utf-8"))
+
+            # Record attempt count in config 1's SQLite checkpoint before resume
+            ckpt1 = out / "p2-control-baseline.sqlite"
+            with closing(sqlite3.connect(ckpt1)) as db:
+                attempts_before = db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
+            self.assertEqual(attempts_before, 2)
+
+            # Without --resume, existing output is still rejected
+            with self.assertRaises(CombatError):
+                run_match_study(
+                    out, players=(2,), decks=("control", "package"), policies=("baseline",),
+                    seeds=1, command_limit=50, resume=False,
+                )
+
+            # Resume via CLI --resume to completion
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = cli.main([
+                    "study",
+                    "--players", "2",
+                    "--decks", "control,package",
+                    "--policies", "baseline",
+                    "--seeds", "1",
+                    "--command-limit", "50",
+                    "--workers", "1",
+                    "--verify",
+                    "--resume",
+                    "--output", str(out),
+                ])
+            self.assertEqual(code, 0, stderr.getvalue())
+            self.assertIn("Study completed: 4/4 saved", stdout.getvalue())
+            self.assertEqual(verify_study_export(out, workers=1), 4)
+
+            # Config 1 must not have been recomputed on resume
+            with closing(sqlite3.connect(ckpt1)) as db:
+                attempts_after = db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
+            self.assertEqual(attempts_after, attempts_before)
+
+            # Resumed output matches a fresh uninterrupted study's per-config results
+            fresh = Path(tmp) / "fresh-study"
+            fresh_summary = run_match_study(
+                fresh, players=(2,), decks=("control", "package"), policies=("baseline",),
+                seeds=1, command_limit=50, workers=1, verify=True,
+            )
+            resumed_summary = json.loads((out / "study_summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(resumed_summary, fresh_summary)
+            self.assertFalse(ctrl_file.exists())
+
+    def test_cli_study_cancel_returns_130_and_resume_rejects_mismatches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "cancel-study"
+            ctrl = Path(tmp) / "control.txt"
+            ctrl.write_text("cancel\n", encoding="utf-8")
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = cli.main([
+                    "study",
+                    "--players", "2",
+                    "--decks", "control",
+                    "--policies", "baseline",
+                    "--seeds", "1",
+                    "--command-limit", "50",
+                    "--control-file", str(ctrl),
+                    "--output", str(out),
+                ])
+            self.assertEqual(code, 130, stderr.getvalue())
+            summary = json.loads((out / "study_summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["run_status"], "cancelled")
+            self.assertEqual(summary["totals"]["saved_matches"], 0)
+            self.assertEqual(verify_study_export(out, workers=1), 0)
+
+            # Parameter mismatches reject --resume fail-closed
+            for bad_kwargs in (
+                {"players": (3,)},
+                {"decks": ("package",)},
+                {"policies": ("budgeted",)},
+                {"seeds": 2},
+                {"command_limit": 60},
+            ):
+                with self.assertRaisesRegex(CombatError, "cannot resume study"):
+                    run_match_study(
+                        out,
+                        players=bad_kwargs.get("players", (2,)),
+                        decks=bad_kwargs.get("decks", ("control",)),
+                        policies=bad_kwargs.get("policies", ("baseline",)),
+                        seeds=bad_kwargs.get("seeds", 1),
+                        command_limit=bad_kwargs.get("command_limit", 50),
+                        resume=True,
+                    )
+
+            # Invalid control file rejects fail-closed with exit code 2
+            ctrl.write_text("stop-now", encoding="utf-8")
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                bad_code = cli.main([
+                    "study", "--players", "2", "--decks", "control", "--policies", "baseline",
+                    "--seeds", "1", "--command-limit", "50", "--control-file", str(ctrl),
+                    "--resume", "--output", str(out),
+                ])
+            self.assertEqual(bad_code, 2)
+
+            # Clearing control file and resuming finishes the cancelled study cleanly
+            ctrl.write_text("", encoding="utf-8")
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                done_code = cli.main([
+                    "study", "--players", "2", "--decks", "control", "--policies", "baseline",
+                    "--seeds", "1", "--command-limit", "50", "--control-file", str(ctrl),
+                    "--verify", "--resume", "--output", str(out),
+                ])
+            self.assertEqual(done_code, 0, stderr.getvalue())
+            self.assertEqual(verify_study_export(out, workers=1), 2)
+
+            # resume=True on a nonexistent directory must fail closed without creating it
+            missing = Path(tmp) / "does-not-exist"
+            with self.assertRaisesRegex(CombatError, "does not exist"):
+                run_match_study(
+                    missing, players=(2,), decks=("control",), policies=("baseline",),
+                    seeds=1, command_limit=50, resume=True,
+                )
+            self.assertFalse(missing.exists())
+
+            # Falsified run_status (even with regenerated md/csv/html) must fail closed in verify_study_export
+            summary_path = out / "study_summary.json"
+            tampered = json.loads(summary_path.read_text(encoding="utf-8"))
+            self.assertEqual(tampered["run_status"], "completed")
+            tampered["run_status"] = "paused"
+            summary_path.write_text(json.dumps(tampered, indent=2), encoding="utf-8")
+            (out / "study_summary.md").write_text(render_study_markdown(tampered), encoding="utf-8")
+            (out / "study_summary.csv").write_text(render_study_csv(tampered), encoding="utf-8", newline="\n")
+            (out / "report.html").write_text(render_study_html(tampered), encoding="utf-8", newline="\n")
+            with self.assertRaisesRegex(CombatError, "run_status"):
+                verify_study_export(out, workers=1)
+
+            # Mutating BOTH child progress.run_status and aggregate run_status on a completed child must also fail closed
+            child_summary_path = out / "p2-control-baseline" / "summary.json"
+            child_summary = json.loads(child_summary_path.read_text(encoding="utf-8"))
+            child_summary["progress"]["run_status"] = "paused"
+            child_summary_path.write_text(json.dumps(child_summary, indent=2), encoding="utf-8")
+            with self.assertRaisesRegex(CombatError, "contradicts completed progress"):
+                verify_study_export(out, workers=1)
+
+            # Invalid child run_status string must also fail closed
+            child_summary["progress"]["run_status"] = "bogus"
+            child_summary_path.write_text(json.dumps(child_summary, indent=2), encoding="utf-8")
+            with self.assertRaisesRegex(CombatError, "invalid child run_status"):
+                verify_study_export(out, workers=1)
+
 
 if __name__ == "__main__":
     unittest.main()

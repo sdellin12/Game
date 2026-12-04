@@ -343,6 +343,8 @@ def main(argv: list[str] | None = None) -> int:
     study.add_argument("--seeds", type=int, default=6, help="seed rotations per configuration")
     study.add_argument("--command-limit", type=int, default=4000)
     study.add_argument("--workers", type=int, default=1, help="worker processes for match execution and verification")
+    study.add_argument("--control-file", type=Path, help="optional UTF-8 file containing pause or cancel")
+    study.add_argument("--resume", action="store_true", help="resume an existing study directory in place")
     study.add_argument("--output", type=Path, required=True)
     study.add_argument("--verify", action="store_true", help="deterministically replay-verify every exported configuration")
     args = parser.parse_args(argv)
@@ -373,12 +375,19 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     print(f"Verified {verify(args.directory, workers=args.workers)} deterministic combat records.")
         else:
-            if args.output.exists():
+            if not (args.command == "study" and args.resume) and args.output.exists():
                 raise CombatError("output already exists; choose a new directory")
             if args.command == "study":
                 from .study import (
                     parse_decks_arg, parse_players_arg, parse_policies_arg, run_match_study,
                 )
+                def study_control():
+                    if args.control_file is None or not args.control_file.exists():
+                        return None
+                    value = args.control_file.read_text(encoding="utf-8-sig").strip().lower()
+                    if value not in ("", "pause", "cancel"):
+                        raise CombatError("control file must be empty or contain pause or cancel")
+                    return value or None
                 summary = run_match_study(
                     args.output,
                     players=parse_players_arg(args.players),
@@ -388,6 +397,8 @@ def main(argv: list[str] | None = None) -> int:
                     command_limit=args.command_limit,
                     workers=args.workers,
                     verify=args.verify,
+                    resume=args.resume,
+                    control=study_control,
                 )
                 totals = summary["totals"]
                 verified_note = (
@@ -395,10 +406,13 @@ def main(argv: list[str] | None = None) -> int:
                     if args.verify else ""
                 )
                 print(
-                    f"Study completed {totals['completed_matches']}/{totals['requested_matches']} "
-                    f"matches ({totals['incomplete_matches']} incomplete) across {totals['configurations']} "
-                    f"configs{verified_note}; summary: {args.output / 'study_summary.md'}"
+                    f"Study {summary['run_status']}: {totals['saved_matches']}/{totals['requested_matches']} "
+                    f"saved ({totals['completed_matches']} completed, {totals['incomplete_matches']} incomplete) "
+                    f"across {totals['configurations']} configs{verified_note}; "
+                    f"summary: {args.output / 'study_summary.md'}"
                 )
+                if summary["run_status"] == "cancelled":
+                    return 130
                 return 2 if totals["failed_jobs_pending_retry"] else 0
             if args.command == "matches":
                 from .match_batch import (
