@@ -274,13 +274,16 @@ Use one window/process per checkpoint. The packaged entry point is `crucible-lab
 after installation; a standalone Windows executable is not built yet.
 
 In **Multi-config study**, enter comma-separated player counts, decks and
-policies, then choose seeds per configuration, command limit, worker count, a
-fresh output folder and whether to replay-verify each configuration after it
-runs. Click **Run study** to start the study. The tab writes aggregate
-`study_summary.json`, Markdown and CSV summaries, and `report.html` to the chosen
-folder; **Open latest report** opens the HTML report. Studies do not support
-pause or cancel. Closing the window waits for the study and report export to
-finish. This workflow does not use a checkpoint.
+policies, then choose seeds per configuration, command limit, worker count, an
+output folder and whether to replay-verify each configuration after it runs.
+Click **Run study** to start a new study, or check **Resume existing study
+folder** to continue a previously paused or cancelled study folder in place
+without recomputing completed configurations. **Pause** and **Cancel batch**
+stop a running study cooperatively while preserving per-configuration SQLite
+checkpoints, and closing the window requests pause and waits for report export.
+The tab writes aggregate `study_summary.json`, Markdown and CSV summaries, and
+`report.html` to the chosen folder; **Open latest report** opens the HTML
+report.
 
 To replay-check an exported report, click **Verify exported report...** in any
 tab and choose its report folder. The Combat batch, Full-match batch, or

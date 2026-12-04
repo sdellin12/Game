@@ -94,11 +94,16 @@ def verify_command(directory, workers=1):
 
 
 def study_command(output, players='2,3,4', decks='control,package', policies='baseline,budgeted',
-                  seeds=6, command_limit=4000, workers=1, verify=True):
+                  seeds=6, command_limit=4000, workers=1, verify=True,
+                  control_file=None, resume=False):
     if output is None or not str(output).strip():
-        raise ValueError('Choose a new study output folder')
+        raise ValueError('Choose a study output folder')
     if type(verify) is not bool:
         raise ValueError('Verify must be enabled or disabled')
+    if type(resume) is not bool:
+        raise ValueError('Resume must be enabled or disabled')
+    if control_file is not None and not str(control_file).strip():
+        raise ValueError('Control file path cannot be empty')
     from crucible_core import CombatError
     from crucible_sim.study import parse_decks_arg, parse_players_arg, parse_policies_arg
     try:
@@ -116,6 +121,10 @@ def study_command(output, players='2,3,4', decks='control,package', policies='ba
         '--command-limit', str(command_limit_int), '--workers', str(workers_int),
         '--output', str(output),
     ]
+    if control_file is not None:
+        command.extend(['--control-file', str(control_file)])
+    if resume:
+        command.append('--resume')
     if verify:
         command.append('--verify')
     return command
@@ -151,6 +160,7 @@ class LabWindow:
         self.study_command_limit = tk.StringVar(value='4000')
         self.study_workers = tk.StringVar(value='1')
         self.study_verify = tk.BooleanVar(value=True)
+        self.study_resume = tk.BooleanVar(value=False)
         self.study_output = tk.StringVar()
         self.checkpoint = tk.StringVar()
         self.status = tk.StringVar(value='Choose a checkpoint, then Run / Resume.')
@@ -212,12 +222,15 @@ class LabWindow:
         self.study_verify_check = ttk.Checkbutton(self.study_tab, text='Verify each configuration after the run', variable=self.study_verify)
         self.study_verify_check.grid(row=6, column=1, sticky='w', padx=10, pady=3)
         self.fields.append(self.study_verify_check)
-        ttk.Label(self.study_tab, text='New output folder').grid(row=7, column=0, sticky='w', pady=3)
+        self.study_resume_check = ttk.Checkbutton(self.study_tab, text='Resume existing study folder', variable=self.study_resume)
+        self.study_resume_check.grid(row=7, column=1, sticky='w', padx=10, pady=3)
+        self.fields.append(self.study_resume_check)
+        ttk.Label(self.study_tab, text='Study output folder').grid(row=8, column=0, sticky='w', pady=3)
         self.study_output_entry = ttk.Entry(self.study_tab, textvariable=self.study_output)
-        self.study_output_entry.grid(row=7, column=1, sticky='ew', padx=10)
+        self.study_output_entry.grid(row=8, column=1, sticky='ew', padx=10)
         self.fields.append(self.study_output_entry)
         self.study_browse = ttk.Button(self.study_tab, text='Choose…', command=self.choose_study_output)
-        self.study_browse.grid(row=7, column=2)
+        self.study_browse.grid(row=8, column=2)
         self.study_tab.columnconfigure(1, weight=1)
 
         ckpt_frame = ttk.Frame(panel)
@@ -323,14 +336,18 @@ class LabWindow:
             mode = self.active_mode()
             if mode == 'study':
                 if not self.study_output.get().strip():
-                    raise ValueError('Choose a new study output folder first')
+                    raise ValueError('Choose a study output folder first')
                 output = Path(self.study_output.get()).expanduser().resolve()
-                if output.exists():
-                    raise ValueError('Study output folder already exists; choose a new folder')
+                resume_study = bool(self.study_resume.get())
+                if resume_study:
+                    if not output.is_dir() or not (output / 'study_summary.json').is_file():
+                        raise ValueError('Cannot resume study: choose an existing study folder containing study_summary.json')
+                elif output.exists():
+                    raise ValueError('Study output folder already exists; choose a new folder or check Resume existing study folder')
                 command = study_command(
                     output, self.study_players.get(), self.study_decks.get(), self.study_policies.get(),
                     self.study_seeds.get(), self.study_command_limit.get(), self.study_workers.get(),
-                    self.study_verify.get(),
+                    self.study_verify.get(), control_file=control, resume=resume_study,
                 )
             else:
                 if not self.checkpoint.get().strip():
@@ -359,7 +376,7 @@ class LabWindow:
                                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             self._run_kind = mode
             self.temp = temp
-            self.control = None if mode == 'study' else control
+            self.control = control
             self.output = output
             self.log_path = log_path
             self.log_file = log_file
@@ -370,7 +387,7 @@ class LabWindow:
                 temp.cleanup()
             messagebox.showerror('Cannot start experiment', str(exc))
             return
-        self._set_running_state(True, allow_stop=mode != 'study')
+        self._set_running_state(True, allow_stop=True)
         self.status.set('Running multi-config study...' if mode == 'study' else 'Running. Startup validates saved results before processing new jobs.')
         self.poll()
 
@@ -459,8 +476,9 @@ class LabWindow:
             try:
                 summary = json.loads(summary_path.read_text(encoding='utf-8'))
                 totals = summary['totals']
+                run_status = summary.get('run_status', 'completed')
                 status = (
-                    f"Study finished: {totals['saved_matches']}/{totals['requested_matches']} matches saved; "
+                    f"Study {run_status}: {totals['saved_matches']}/{totals['requested_matches']} matches saved; "
                     f"{totals['completed_matches']} completed, {totals['incomplete_matches']} incomplete."
                 )
                 if totals.get('verified_matches') is not None:
@@ -551,8 +569,6 @@ class LabWindow:
             if self._run_kind == 'verify':
                 self.process.terminate()
                 self.status.set('Closing after cancelling report verification.')
-            elif self._run_kind == 'study':
-                self.status.set('Closing after the multi-config study finishes and exports its report.')
             else:
                 self.stop('pause')
         else:
