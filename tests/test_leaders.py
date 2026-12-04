@@ -225,5 +225,61 @@ class LeaderTests(unittest.TestCase):
         self.assertFalse(s.battlefield[0].creature.exhausted)
         with self.assertRaises(MatchError):validate_match(replace(s,card_definitions=(CardDefinition('core','creature',1,attack=1,health=1),)))
 
+    def test_both_location_reserve_ability_works_on_battlefield_and_keeps_once_per_turn(self):
+        d=definition(reserve_ability=LeaderAbility('repair',2,(HealPlayer('$controller',2),),both_locations=True))
+        s=fixture(defs=d);p=s.players[0]
+        s=replace(s,players=(replace(p,cards=replace(p.cards,health=20)),)+s.players[1:])
+        # View exposes both_locations=True and available=True in reserve
+        view_res=project_match(s,'A')['leaders'][0]['abilities']
+        repair_res=next(a for a in view_res if a['key']=='repair')
+        self.assertTrue(repair_res['both_locations'])
+        self.assertTrue(repair_res['available'])
+        # Summon leader first, then activate both-location reserve ability from battlefield
+        s=round_pass(summon(s))
+        self.assertEqual(s.leaders[0].location,'battlefield')
+        view_bf=project_match(s,'A')['leaders'][0]['abilities']
+        self.assertTrue(next(a for a in view_bf if a['key']=='repair')['available'])
+        s=cmd(s,'A','leader_ability',key='repair',payment={'ordinary':2,'token_ids':[]});s=round_pass(s)
+        self.assertEqual(s.players[0].cards.health,22)
+        self.assertFalse(next(a for a in project_match(s,'A')['leaders'][0]['abilities'] if a['key']=='repair')['available'])
+        with self.assertRaises(CommandError):cmd(s,'A','leader_ability',key='repair',payment={'ordinary':2,'token_ids':[]})
+
+        # Activating in reserve then summoning on the same turn does not reset once_per_turn
+        s2=fixture(defs=d);p2=s2.players[0]
+        s2=replace(s2,players=(replace(p2,cards=replace(p2.cards,health=20)),)+s2.players[1:])
+        s2=cmd(s2,'A','leader_ability',key='repair',payment={'ordinary':2,'token_ids':[]});s2=round_pass(s2)
+        s2=round_pass(summon(s2))
+        self.assertFalse(next(a for a in project_match(s2,'A')['leaders'][0]['abilities'] if a['key']=='repair')['available'])
+        with self.assertRaises(CommandError):cmd(s2,'A','leader_ability',key='repair',payment={'ordinary':2,'token_ids':[]})
+
+    def test_both_location_battle_ability_works_in_reserve_and_respects_recovery_and_exhaust_validation(self):
+        d=definition(battle_ability=LeaderAbility('renewal',1,(HealPlayer('$controller',1),),both_locations=True))
+        s=fixture(defs=d);p=s.players[0]
+        s=replace(s,players=(replace(p,cards=replace(p.cards,health=20)),)+s.players[1:])
+        self.assertEqual(s.leaders[0].location,'reserve')
+        self.assertTrue(next(a for a in project_match(s,'A')['leaders'][0]['abilities'] if a['key']=='renewal')['available'])
+        s=cmd(s,'A','leader_ability',key='renewal',payment={'ordinary':1,'token_ids':[]});s=round_pass(s)
+        self.assertEqual(s.players[0].cards.health,21)
+
+        # Recovery lockout still disables both-location abilities
+        rec=fixture(defs=d)
+        rec=replace(rec,leaders=(replace(rec.leaders[0],recovering=True),)+rec.leaders[1:])
+        self.assertFalse(next(a for a in project_match(rec,'A')['leaders'][0]['abilities'] if a['key']=='renewal')['available'])
+        with self.assertRaises(CommandError):cmd(rec,'A','leader_ability',key='renewal',payment={'ordinary':1,'token_ids':[]})
+
+        # both_locations=True with exhaust_source=True or non-bool both_locations must reject fail-closed
+        bad_exhaust=definition(battle_ability=LeaderAbility('bolt',2,(DamagePlayer('$target',1),),target_kind='player',target_relation='enemy',exhaust_source=True,both_locations=True))
+        with self.assertRaises(UnsupportedMatchRule):fixture(defs=bad_exhaust)
+        bad_type=definition(reserve_ability=LeaderAbility('repair',2,(HealPlayer('$controller',2),),both_locations='yes'))
+        with self.assertRaises(UnsupportedMatchRule):fixture(defs=bad_type)
+
+        # pack_hash changes only when both_locations=True
+        from crucible_content.practice import pack_hash,practice_pack
+        pack=practice_pack()
+        leader0=pack.leaders[0]
+        modified_def=replace(leader0.definition,reserve_ability=replace(leader0.definition.reserve_ability,both_locations=True))
+        modified_pack=replace(pack,leaders=(replace(leader0,definition=modified_def),)+pack.leaders[1:])
+        self.assertNotEqual(pack_hash(pack),pack_hash(modified_pack))
+
 
 if __name__=='__main__':unittest.main()

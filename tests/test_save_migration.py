@@ -24,6 +24,7 @@ def legacy_lobby(value):
             if item.get('record')=='CardDefinition':item['fields'].setdefault('triggered_abilities',{'tuple':[]})
             if item.get('record') in ('TriggeredAbility','TriggerSpec','TriggerCandidate'):item['fields']['optional']=False
             if item.get('record')=='TriggerCandidate':item['fields']['decision']=None
+            if item.get('record')=='LeaderAbility':item['fields'].setdefault('both_locations',False)
             for child in item.values():visit(child)
         elif isinstance(item,list):
             for child in item:visit(child)
@@ -56,7 +57,7 @@ class MigrationTests(unittest.TestCase):
                 s.resume();s.send(case['actor'],case['packet'])
                 self.assertEqual(s._lobby,legacy_lobby(case['expected']))
                 self.assertEqual(self.source.read_bytes(),original)
-                self.assertEqual(json.loads(self.output.read_text())['schema_version'],6)
+                self.assertEqual(json.loads(self.output.read_text())['schema_version'],7)
 
     def test_v1_load_requires_explicit_conversion(self):
         self.source.write_bytes(sealed(self.cases[0]['save']))
@@ -171,6 +172,7 @@ class MigrationTests(unittest.TestCase):
             def strip(item):
                 if isinstance(item,dict):
                     if item.get('record')=='CardDefinition':item['fields'].pop('triggered_abilities')
+                    if item.get('record')=='LeaderAbility':item['fields'].pop('both_locations',None)
                     for child in item.values():strip(child)
                 elif isinstance(item,list):
                     for child in item:strip(child)
@@ -181,3 +183,44 @@ class MigrationTests(unittest.TestCase):
                 loaded.resume()
                 for game in (s,loaded):game.redraw('P2',(),expected_revision=game.view()['revision'])
                 self.assertEqual(loaded._lobby,s._lobby)
+
+    def test_archived_v6_converts_to_v7_preserving_discard_cursor_and_rejects_premature_field(self):
+        from crucible_content.practice import pack_hash
+        from crucible_play.migrate import V6_RECORDS,_upgrade_payload
+        case=json.loads(gzip.decompress((Path(__file__).parent/'fixtures'/'save_v6_before_both_location_leader.json.gz').read_bytes()))
+        self.source.write_bytes(sealed(case['save']));before=self.source.read_bytes()
+        with self.assertRaisesRegex(SaveError,'explicit conversion'):load_session(self.source)
+        migrate_save(self.source,self.output)
+        s=load_session(self.output)
+        self.assertEqual(json.loads(self.output.read_text())['schema_version'],7)
+        self.assertEqual(pack_hash(s._lobby.pack),case['save']['content_hash'])
+        self.assertIsNotNone(s._lobby.match.pending.discard_request)
+        s.resume();s.send(case['actor'],case['packet'])
+        self.assertEqual(s._lobby,_decode(_upgrade_payload(case['expected'],V6_RECORDS,version=6)))
+        self.assertEqual(self.source.read_bytes(),before)
+
+        # Premature both_locations field in a v6 save must reject without writing output
+        bad=json.loads(json.dumps(case['save']))
+        def inject(item):
+            if isinstance(item,dict):
+                if item.get('record')=='LeaderAbility':item['fields']['both_locations']=False
+                for child in item.values():inject(child)
+            elif isinstance(item,list):
+                for child in item:inject(child)
+        inject(bad);self.output.unlink();self.source.write_bytes(sealed(bad));before=self.source.read_bytes()
+        with self.assertRaises(SaveError):migrate_save(self.source,self.output)
+        self.assertFalse(self.output.exists());self.assertEqual(self.source.read_bytes(),before)
+
+    def test_v6_to_v7_roundtrip_on_current_python_runtime(self):
+        s=prepared();save_session(s,self.source)
+        doc=json.loads(self.source.read_text());doc['schema_version']=6
+        def strip(item):
+            if isinstance(item,dict):
+                if item.get('record')=='LeaderAbility':item['fields'].pop('both_locations',None)
+                for child in item.values():strip(child)
+            elif isinstance(item,list):
+                for child in item:strip(child)
+        strip(doc);self.source.write_bytes(sealed(doc))
+        migrate_save(self.source,self.output);loaded=load_session(self.output)
+        self.assertEqual(loaded._lobby,s._lobby)
+        self.assertEqual(json.loads(self.output.read_text())['schema_version'],7)

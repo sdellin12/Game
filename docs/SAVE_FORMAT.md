@@ -1,6 +1,14 @@
 # Private save format and rollback policy
-Schema v6 / gameplay compatibility 1, implemented 2026-11-23.
+Schema v7 / gameplay compatibility 1, implemented 2026-12-03.
 Local harness only; catalog and combat-lab formats are unchanged.
+
+## V7 both-location leader ability plan (recorded before model changes)
+Add `LeaderAbility.both_locations=False` so leaders can declare reserve or battlefield
+abilities usable in both zones (excluding `exhaust_source=True` combinations). V1-v6
+conversions add `both_locations=False` to each `LeaderAbility` while preserving v6
+`Resolution` discard cursors, v5 optional decisions, frozen pack hashes, and original
+files. Plain Load requires v7; premature `both_locations` fields in v1-v6 saves are
+rejected. Compatibility remains 1: existing single-location leader semantics are unchanged.
 
 ## V6 discard-continuation plan (recorded before model changes)
 Add Resolution.discard_request=None and discard_done=False, and an allowlisted

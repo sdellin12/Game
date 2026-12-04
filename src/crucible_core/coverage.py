@@ -1,6 +1,6 @@
 """Versioned coverage for the internal coordinator, separate from combat-lab reports."""
 MATCH_COVERAGE = {
-    'version': 14,
+    'version': 15,
     'full_match_enabled': False,
     'implemented': (
         'priority-and-atomic-effects', 'required-draw-refill-and-recharge',
@@ -46,12 +46,14 @@ MATCH_COVERAGE = {
         'bounded-multi-seed-permanent-entry-and-queued-trigger-evaluation',
         'private-required-hand-discard-and-conditional-draw-continuation',
         'explicit-v1-v5-to-v6-discard-cursor-default-migration',
+        'both-location-leader-ability-definitions',
+        'explicit-v1-v6-to-v7-leader-ability-location-default-migration',
     ),
     'excluded': (
         'unreviewed-build-save-migrations-and-network-reconnect', 'network-session-authentication',
         'zone-moves-deck-exile-recovery-and-hand-transfers', 'multiple-targets-modes-x-discounts',
         'authored-health-sacrifice-costs-and-replacements',
-        'custom-leader-cost-formulas-and-both-location-ability-definitions',
+        'custom-leader-cost-formulas',
         'transform-combine-and-continuous-stat-modifiers', 'continuous-stat-modifier-durations-and-custom-expiry-replacements',
         'nested-timed-grants-in-registered-expiration-payloads',
         'authored-any-watch-targeted-trigger-rewards-and-damage-attack-triggers',

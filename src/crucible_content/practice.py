@@ -107,7 +107,7 @@ def discard_draw_pack():
 
 def pack_hash(pack):
     def normalized(value):
-        if isinstance(value,dict):return {k:normalized(v) for k,v in value.items() if not ((k=='triggered_abilities' and v==()) or (k=='optional' and v is False))}
+        if isinstance(value,dict):return {k:normalized(v) for k,v in value.items() if not ((k=='triggered_abilities' and v==()) or (k=='optional' and v is False) or (k=='both_locations' and v is False))}
         if isinstance(value,(tuple,list)):return [normalized(v) for v in value]
         return value
     data=asdict(pack)
