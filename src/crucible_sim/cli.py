@@ -300,12 +300,28 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "verify":
             if type(args.workers) is not int or args.workers < 1:
                 raise CombatError("workers must be a positive integer")
-            manifest = json.loads((args.directory / "manifest.json").read_text(encoding="utf-8"))
-            if manifest.get("kind") == "matches":
-                from .match_batch import verify_match_export
-                print(f"Verified {verify_match_export(args.directory, workers=args.workers)} deterministic match records.")
+            manifest_path = args.directory / "manifest.json"
+            study_path = args.directory / "study_summary.json"
+            if not manifest_path.is_file() and study_path.is_file():
+                from .study import verify_study_export
+                print(
+                    f"Verified {verify_study_export(args.directory, workers=args.workers)} "
+                    f"deterministic study match records."
+                )
             else:
-                print(f"Verified {verify(args.directory, workers=args.workers)} deterministic combat records.")
+                if not manifest_path.is_file():
+                    raise CombatError("manifest.json not found in selected report folder")
+                try:
+                    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError) as exc:
+                    raise CombatError(f"invalid manifest.json: {exc}") from exc
+                if not isinstance(manifest, dict):
+                    raise CombatError("invalid manifest.json: expected JSON object")
+                if manifest.get("kind") == "matches":
+                    from .match_batch import verify_match_export
+                    print(f"Verified {verify_match_export(args.directory, workers=args.workers)} deterministic match records.")
+                else:
+                    print(f"Verified {verify(args.directory, workers=args.workers)} deterministic combat records.")
         else:
             if args.output.exists():
                 raise CombatError("output already exists; choose a new directory")

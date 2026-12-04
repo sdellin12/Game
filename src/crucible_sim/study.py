@@ -271,3 +271,196 @@ def run_match_study(
         render_study_markdown(study_summary), encoding="utf-8"
     )
     return study_summary
+
+
+def _validate_study_slug(slug: object) -> str:
+    if (
+        not isinstance(slug, str)
+        or not slug
+        or slug in (".", "..")
+        or "/" in slug
+        or "\\" in slug
+        or Path(slug).name != slug
+    ):
+        raise CombatError(f"invalid study configuration slug: {slug!r}")
+    return slug
+
+
+def verify_study_export(directory: Path, *, workers: int = 1) -> int:
+    """Deterministically replay-verify an exported multi-config match study."""
+    if type(workers) is not int or workers < 1:
+        raise CombatError("workers must be a positive integer")
+    directory = Path(directory)
+    summary_path = directory / "study_summary.json"
+    if not summary_path.is_file():
+        raise CombatError("study_summary.json not found in study directory")
+    try:
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise CombatError(f"invalid study_summary.json: {exc}") from exc
+    if not isinstance(summary, dict) or summary.get("kind") != "match_study":
+        raise CombatError("study_summary.json is not a match_study report")
+    if summary.get("coverage_version") != MATCH_COVERAGE["version"]:
+        raise CombatError(
+            f"study coverage version mismatch: expected {MATCH_COVERAGE['version']}, "
+            f"got {summary.get('coverage_version')!r}"
+        )
+
+    params = summary.get("parameters")
+    if not isinstance(params, dict) or not isinstance(params.get("verify"), bool):
+        raise CombatError("study_summary.json has invalid parameters")
+    param_players = params.get("players")
+    if (
+        not isinstance(param_players, list)
+        or not param_players
+        or any(type(p) is not int or p not in VALID_PLAYERS for p in param_players)
+        or len(set(param_players)) != len(param_players)
+    ):
+        raise CombatError("study_summary.json has invalid parameters.players")
+    param_decks = params.get("decks")
+    if (
+        not isinstance(param_decks, list)
+        or not param_decks
+        or any(d not in VALID_DECKS for d in param_decks)
+        or len(set(param_decks)) != len(param_decks)
+    ):
+        raise CombatError("study_summary.json has invalid parameters.decks")
+    param_policies = params.get("policies")
+    if (
+        not isinstance(param_policies, list)
+        or not param_policies
+        or any(pol not in POLICIES for pol in param_policies)
+        or len(set(param_policies)) != len(param_policies)
+    ):
+        raise CombatError("study_summary.json has invalid parameters.policies")
+    param_seeds = params.get("seeds")
+    if type(param_seeds) is not int or param_seeds < 1:
+        raise CombatError("study_summary.json has invalid parameters.seeds")
+    if type(params.get("command_limit")) is not int or params["command_limit"] < 1:
+        raise CombatError("study_summary.json has invalid parameters.command_limit")
+    if type(params.get("workers")) is not int or params["workers"] < 1:
+        raise CombatError("study_summary.json has invalid parameters.workers")
+
+    expected_slugs = {
+        f"p{p}-{d}-{pol}"
+        for p in param_players
+        for d in param_decks
+        for pol in param_policies
+    }
+    rows = summary.get("rows")
+    if not isinstance(rows, list) or not rows:
+        raise CombatError("study_summary.json must contain a non-empty rows list")
+
+    seen_slugs: set[str] = set()
+    expected_agg: dict[str, dict] = {}
+    total_verified = 0
+
+    for row in rows:
+        if not isinstance(row, dict):
+            raise CombatError("study_summary.json contains a non-object row")
+        slug = _validate_study_slug(row.get("slug"))
+        if slug in seen_slugs:
+            raise CombatError(f"duplicate study configuration slug: {slug!r}")
+        if slug not in expected_slugs:
+            raise CombatError(f"unexpected study configuration slug not in parameters: {slug!r}")
+        seen_slugs.add(slug)
+
+        players = row.get("players")
+        if type(players) is not int or players not in VALID_PLAYERS:
+            raise CombatError(f"invalid study row players value: {players!r}")
+        deck = row.get("deck")
+        if deck not in VALID_DECKS:
+            raise CombatError(f"invalid study row deck value: {deck!r}")
+        policy = row.get("policy")
+        if policy not in POLICIES:
+            raise CombatError(f"invalid study row policy value: {policy!r}")
+        if slug != f"p{players}-{deck}-{policy}":
+            raise CombatError(f"study row slug {slug!r} does not match configuration p{players}-{deck}-{policy}")
+        if type(row.get("requested_matches")) is not int or row["requested_matches"] != param_seeds * players:
+            raise CombatError(f"invalid study row requested_matches for {slug}")
+        if type(row.get("failed_jobs_pending_retry")) is not int or row["failed_jobs_pending_retry"] < 0:
+            raise CombatError(f"invalid study row failed_jobs_pending_retry for {slug}")
+
+        cfg_dir = directory / slug
+        if not cfg_dir.is_dir():
+            raise CombatError(f"missing study configuration directory: {slug}")
+        verified_count = verify_match_export(cfg_dir, workers=workers)
+        try:
+            cfg_summary = json.loads((cfg_dir / "summary.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise CombatError(f"invalid summary.json in {slug}: {exc}") from exc
+
+        expected_seat_wins = {
+            f"P{i}": cfg_summary["winner_by_seat"].get(f"P{i}", 0)
+            for i in range(1, players + 1)
+        }
+        expected_verified_row = verified_count if params["verify"] else None
+        checks = {
+            "saved_matches": cfg_summary["total_matches"],
+            "completed_matches": cfg_summary["completed_matches"],
+            "incomplete_matches": cfg_summary["incomplete_matches"],
+            "rules_draws": cfg_summary["rules_draws"],
+            "experimental_seat_wins": cfg_summary["experimental_seat_wins"],
+            "winner_by_seat": expected_seat_wins,
+            "mean_turns": cfg_summary["turn_stats"]["mean"],
+            "verified_matches": expected_verified_row,
+        }
+        cfg_progress = cfg_summary.get("progress")
+        if isinstance(cfg_progress, dict):
+            if "requested_jobs" in cfg_progress:
+                checks["requested_matches"] = cfg_progress["requested_jobs"]
+            if "failed_jobs_pending_retry" in cfg_progress:
+                checks["failed_jobs_pending_retry"] = cfg_progress["failed_jobs_pending_retry"]
+        if verified_count != cfg_summary["total_matches"]:
+            raise CombatError(f"verified match count mismatch in {slug}")
+        for field, expected_value in checks.items():
+            if row.get(field) != expected_value:
+                raise CombatError(f"study_summary.json row {slug!r} field {field!r} mismatch")
+
+        bucket = expected_agg.setdefault(
+            str(players),
+            {
+                "saved_matches": 0,
+                "completed_matches": 0,
+                "incomplete_matches": 0,
+                "winner_by_seat": {f"P{i}": 0 for i in range(1, players + 1)},
+            },
+        )
+        bucket["saved_matches"] += row["saved_matches"]
+        bucket["completed_matches"] += row["completed_matches"]
+        bucket["incomplete_matches"] += row["incomplete_matches"]
+        for seat, count in expected_seat_wins.items():
+            bucket["winner_by_seat"][seat] += count
+        total_verified += verified_count
+
+    if seen_slugs != expected_slugs:
+        missing = sorted(expected_slugs - seen_slugs)
+        raise CombatError(f"study_summary.json is missing expected configurations: {missing}")
+
+    expected_totals = {
+        "configurations": len(rows),
+        "requested_matches": sum(r["requested_matches"] for r in rows),
+        "saved_matches": sum(r["saved_matches"] for r in rows),
+        "completed_matches": sum(r["completed_matches"] for r in rows),
+        "incomplete_matches": sum(r["incomplete_matches"] for r in rows),
+        "rules_draws": sum(r["rules_draws"] for r in rows),
+        "verified_matches": total_verified if params["verify"] else None,
+        "failed_jobs_pending_retry": sum(r["failed_jobs_pending_retry"] for r in rows),
+    }
+    if summary.get("totals") != expected_totals:
+        raise CombatError("study_summary.json totals do not match verified configuration summaries")
+    if summary.get("aggregate_wins_by_players") != expected_agg:
+        raise CombatError("study_summary.json aggregate_wins_by_players does not match verified rows")
+
+    md_path = directory / "study_summary.md"
+    if not md_path.is_file():
+        raise CombatError("study_summary.md not found in study directory")
+    try:
+        expected_md = render_study_markdown(summary)
+        actual_md = md_path.read_text(encoding="utf-8")
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        raise CombatError(f"study_summary.md verification failed: {exc}") from exc
+    if actual_md != expected_md:
+        raise CombatError("study_summary.md does not match study_summary.json")
+
+    return total_verified
