@@ -309,6 +309,44 @@ def verify_study_export(directory: Path, *, workers: int = 1) -> int:
     params = summary.get("parameters")
     if not isinstance(params, dict) or not isinstance(params.get("verify"), bool):
         raise CombatError("study_summary.json has invalid parameters")
+    param_players = params.get("players")
+    if (
+        not isinstance(param_players, list)
+        or not param_players
+        or any(type(p) is not int or p not in VALID_PLAYERS for p in param_players)
+        or len(set(param_players)) != len(param_players)
+    ):
+        raise CombatError("study_summary.json has invalid parameters.players")
+    param_decks = params.get("decks")
+    if (
+        not isinstance(param_decks, list)
+        or not param_decks
+        or any(d not in VALID_DECKS for d in param_decks)
+        or len(set(param_decks)) != len(param_decks)
+    ):
+        raise CombatError("study_summary.json has invalid parameters.decks")
+    param_policies = params.get("policies")
+    if (
+        not isinstance(param_policies, list)
+        or not param_policies
+        or any(pol not in POLICIES for pol in param_policies)
+        or len(set(param_policies)) != len(param_policies)
+    ):
+        raise CombatError("study_summary.json has invalid parameters.policies")
+    param_seeds = params.get("seeds")
+    if type(param_seeds) is not int or param_seeds < 1:
+        raise CombatError("study_summary.json has invalid parameters.seeds")
+    if type(params.get("command_limit")) is not int or params["command_limit"] < 1:
+        raise CombatError("study_summary.json has invalid parameters.command_limit")
+    if type(params.get("workers")) is not int or params["workers"] < 1:
+        raise CombatError("study_summary.json has invalid parameters.workers")
+
+    expected_slugs = {
+        f"p{p}-{d}-{pol}"
+        for p in param_players
+        for d in param_decks
+        for pol in param_policies
+    }
     rows = summary.get("rows")
     if not isinstance(rows, list) or not rows:
         raise CombatError("study_summary.json must contain a non-empty rows list")
@@ -323,6 +361,8 @@ def verify_study_export(directory: Path, *, workers: int = 1) -> int:
         slug = _validate_study_slug(row.get("slug"))
         if slug in seen_slugs:
             raise CombatError(f"duplicate study configuration slug: {slug!r}")
+        if slug not in expected_slugs:
+            raise CombatError(f"unexpected study configuration slug not in parameters: {slug!r}")
         seen_slugs.add(slug)
 
         players = row.get("players")
@@ -336,7 +376,7 @@ def verify_study_export(directory: Path, *, workers: int = 1) -> int:
             raise CombatError(f"invalid study row policy value: {policy!r}")
         if slug != f"p{players}-{deck}-{policy}":
             raise CombatError(f"study row slug {slug!r} does not match configuration p{players}-{deck}-{policy}")
-        if type(row.get("requested_matches")) is not int or row["requested_matches"] < 0:
+        if type(row.get("requested_matches")) is not int or row["requested_matches"] != param_seeds * players:
             raise CombatError(f"invalid study row requested_matches for {slug}")
         if type(row.get("failed_jobs_pending_retry")) is not int or row["failed_jobs_pending_retry"] < 0:
             raise CombatError(f"invalid study row failed_jobs_pending_retry for {slug}")
@@ -392,6 +432,10 @@ def verify_study_export(directory: Path, *, workers: int = 1) -> int:
         for seat, count in expected_seat_wins.items():
             bucket["winner_by_seat"][seat] += count
         total_verified += verified_count
+
+    if seen_slugs != expected_slugs:
+        missing = sorted(expected_slugs - seen_slugs)
+        raise CombatError(f"study_summary.json is missing expected configurations: {missing}")
 
     expected_totals = {
         "configurations": len(rows),

@@ -12,6 +12,7 @@ from crucible_sim.study import (
     parse_decks_arg,
     parse_players_arg,
     parse_policies_arg,
+    render_study_markdown,
     run_match_study,
     verify_study_export,
 )
@@ -255,6 +256,50 @@ class MatchStudyTests(unittest.TestCase):
                 code = cli.main(["verify", str(empty)])
             self.assertEqual(code, 2)
             self.assertIn("manifest.json", stderr.getvalue())
+
+    def test_verify_study_export_rejects_omitted_configuration_row_with_recomputed_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "omitted-row-study"
+            run_match_study(
+                out,
+                players=(2,),
+                decks=("control", "package"),
+                policies=("baseline",),
+                seeds=1,
+                command_limit=50,
+                workers=1,
+                verify=True,
+            )
+            summary_path = out / "study_summary.json"
+            md_path = out / "study_summary.md"
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            # Drop one configuration row and consistently recompute totals, aggregates, and markdown
+            kept = summary["rows"][:1]
+            row = kept[0]
+            summary["rows"] = kept
+            summary["totals"] = {
+                "configurations": 1,
+                "requested_matches": row["requested_matches"],
+                "saved_matches": row["saved_matches"],
+                "completed_matches": row["completed_matches"],
+                "incomplete_matches": row["incomplete_matches"],
+                "rules_draws": row["rules_draws"],
+                "verified_matches": row["verified_matches"],
+                "failed_jobs_pending_retry": row["failed_jobs_pending_retry"],
+            }
+            summary["aggregate_wins_by_players"] = {
+                "2": {
+                    "saved_matches": row["saved_matches"],
+                    "completed_matches": row["completed_matches"],
+                    "incomplete_matches": row["incomplete_matches"],
+                    "winner_by_seat": dict(row["winner_by_seat"]),
+                }
+            }
+            summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+            md_path.write_text(render_study_markdown(summary), encoding="utf-8")
+
+            with self.assertRaisesRegex(CombatError, "missing expected configurations"):
+                verify_study_export(out, workers=1)
 
 
 if __name__ == "__main__":
