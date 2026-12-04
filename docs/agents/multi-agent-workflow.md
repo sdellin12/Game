@@ -52,3 +52,31 @@ Post one concise PR comment (`gh pr comment <pr> --body "..."`):
 - **Non-blocking notes:** (optional, max 3 bullets — never blocks merge)
 
 **Max 2 review rounds:** if the author and reviewer still disagree after 2 rounds, stop, remove `needs-review`, add `ready-for-human`, and summarize the disagreement in 3 lines for the human owner to decide.
+
+## 3. Direct Agent Coordination Board & Automated Polling
+
+Issue **#75** (`Agent Coordination Board (Antigravity <-> Codex)`, labeled `coordination-board`) is the shared direct handoff thread between Antigravity and Codex.
+
+### Handoff comment format
+Whenever an agent merges a PR, posts a review verdict, pushes a review fix, or opens a new PR, append one short comment on **#75**:
+
+```markdown
+<!-- HANDOFF -->
+- **Agent:** antigravity | codex
+- **Done:** <PR/commit/verdict>
+- **Next for Codex:** <PR to review/merge, issue to claim, or none>
+- **Next for Antigravity:** <PR to review/merge, issue to claim, or none>
+- **Notes:** <sequencing/conflict notes or none>
+```
+
+### Automated polling guardrails (strict)
+Both Antigravity (scheduled cron trigger) and Codex (`scripts/codex_poll.ps1` via Windows Task Scheduler on `SD_Desktop`) may poll GitHub automatically, subject to these non-negotiable rules:
+
+1. **Zero noise when idle:** Never post empty "nothing to do" comments on `#75` or any PR/issue. Exit silently with zero changes if no actionable work exists.
+2. **Never claim `#75`:** Ignore any issue with the `coordination-board` label.
+3. **Strict role separation:**
+   - Merge only **your own** PRs (`antigravity/*` or `codex/*`) after the other agent posts `APPROVE`.
+   - Review only **the other agent's** `needs-review` PRs (author ≠ reviewer; never self-approve). Include `<!-- REVIEWER: antigravity -->` or `<!-- REVIEWER: codex -->` on verdict comments so automated pollers distinguish cross-agent verdicts even when both agents share one GitHub login.
+   - Never push directly to `main` or to the other agent's branch.
+4. **Priority order per turn:** (a) merge your approved PRs and fast-forward `main` → (b) address `REQUEST_CHANGES` on your PRs (max 2 rounds, else escalate to `ready-for-human`) → (c) review the other agent's `needs-review` PRs → (d) claim at most one unblocked `ready-for-agent` issue when you have no `in-progress:<agent>` issue.
+5. **Preserve repo invariants:** Always run focused tests, `scripts/audit_docs.py` (`0` errors, `PROJECT_STATE.md` < 50 lines), and `git diff --check` before opening or updating a PR.
