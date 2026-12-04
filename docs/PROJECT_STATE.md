@@ -2,7 +2,7 @@
 Updated: 2026-12-03
 
 ## Current checkpoint
-- Main checkpoint: `e396207`; PRs #33, #36, #37, #40, #42, #45, #46, #48 and #51 are merged.
+- Main checkpoint: `8053719`; PRs #54 and #56 are merged. The policy study below ran from `ec7dbc4`.
 - Combat Lab: deterministic combat batches, positive `--workers`, resumable full-match batches, multi-config `study --verify`, report verification, replay inspector, and Desktop Combat/Full-match tabs.
 - `--workers` is available on `batch`, `matches`, `verify`, and `study`, and in both Desktop tabs. The Desktop **Verify exported report...** button accepts combat and full-match report folders.
 - PR #51 verification: **528 tests passed**; `audit_docs.py`: **0 errors**. The 24-seed 4p study completed and replay-verified **384/384** matches (`0` incomplete, `0` draws).
@@ -17,7 +17,7 @@ Updated: 2026-12-03
 ## Next implementation
 - Do not change targeting for the prior late-seat lean based on six seeds; the 24-seed study shows a modest early-seat advantage across all configurations. Seek more evidence before turn-order tuning.
 - For card art, validate one controlled live ComfyUI generation and framing review before any missing-art batch.
-- Budgeted policy diagnosis (`experiments/PACKAGE_6_P4_BUDGETED_DIAGNOSIS.md`): historical `package-6/4p/P4` loss no longer reproduces on `4238f0e` (`package-5`/`package-6` tied 7/18 vs baseline); live bots stay baseline.
+- Package policy study on `ec7dbc4`: baseline and budgeted tied at 107/216 experimental-seat wins across 24 seed rotations; live bots stay baseline. See `studies/BUDGETED_VS_BASELINE_24_SEED_2026-12-03.md`.
 - Household playtesting is deferred until the app takes shape; see `FAMILY_PLAYTEST.md`.
 
 ## Read only the relevant entry

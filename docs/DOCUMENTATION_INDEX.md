@@ -76,6 +76,7 @@ Start with PROJECT_STATE.md and AI_HANDOFF.md. Product decisions and rules have 
 | [docs/experiments/TRIGGER_REWARDS.md](experiments/TRIGGER_REWARDS.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
 | [docs/experiments/TURN_DRAW_FOUNDATION.md](experiments/TURN_DRAW_FOUNDATION.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
 | [docs/experiments/ZONE_MOVES.md](experiments/ZONE_MOVES.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
+| [docs/studies/BUDGETED_VS_BASELINE_24_SEED_2026-12-03.md](studies/BUDGETED_VS_BASELINE_24_SEED_2026-12-03.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
 | [docs/studies/SEAT_TARGETING_216_2026-12-03.md](studies/SEAT_TARGETING_216_2026-12-03.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
 | [docs/studies/SEAT_TARGETING_216_POST_PR46_2026-12-03.md](studies/SEAT_TARGETING_216_POST_PR46_2026-12-03.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
 | [docs/studies/SEAT_TARGETING_4P_24_SEED_2026-12-03.md](studies/SEAT_TARGETING_4P_24_SEED_2026-12-03.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
