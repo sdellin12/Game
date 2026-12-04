@@ -9,9 +9,12 @@ from unittest import mock
 from crucible_core import CombatError
 from crucible_sim import cli
 from crucible_sim.study import (
+    STUDY_CSV_FIELDS,
     parse_decks_arg,
     parse_players_arg,
     parse_policies_arg,
+    render_study_csv,
+    render_study_html,
     render_study_markdown,
     run_match_study,
     verify_study_export,
@@ -300,6 +303,71 @@ class MatchStudyTests(unittest.TestCase):
 
             with self.assertRaisesRegex(CombatError, "missing expected configurations"):
                 verify_study_export(out, workers=1)
+
+    def test_study_exports_and_verifies_html_and_csv_fail_closed(self):
+        import csv
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "html-csv-study"
+            summary = run_match_study(
+                out,
+                players=(2,),
+                decks=("control", "package"),
+                policies=("baseline",),
+                seeds=1,
+                command_limit=50,
+                workers=1,
+                verify=True,
+            )
+            csv_path = out / "study_summary.csv"
+            html_path = out / "report.html"
+            self.assertTrue(csv_path.is_file())
+            self.assertTrue(html_path.is_file())
+
+            # Validate CSV columns and rows
+            parsed_csv = list(csv.DictReader(csv_path.read_text(encoding="utf-8").splitlines()))
+            self.assertEqual(tuple(parsed_csv[0].keys()), STUDY_CSV_FIELDS)
+            self.assertEqual(len(parsed_csv), 2)
+            self.assertEqual(parsed_csv[0]["slug"], "p2-control-baseline")
+            self.assertEqual(parsed_csv[0]["p3_wins"], "")
+            self.assertEqual(parsed_csv[0]["p4_wins"], "")
+            self.assertEqual(parsed_csv[0]["verified_matches"], "2")
+
+            # Validate standalone HTML contains relative child report links and limits
+            orig_html = html_path.read_text(encoding="utf-8")
+            self.assertIn("href='p2-control-baseline/report.html'", orig_html)
+            self.assertIn("href='p2-package-baseline/report.html'", orig_html)
+            self.assertIn("Crucible full-match study report", orig_html)
+
+            # Verify HTML escaping on untrusted/special characters
+            escaped_summary = json.loads(json.dumps(summary))
+            escaped_summary["methodology_note"] = "Notes <script>alert('x')</script> & more"
+            rendered_escaped = render_study_html(escaped_summary)
+            self.assertNotIn("<script>", rendered_escaped)
+            self.assertIn("&lt;script&gt;alert(&#x27;x&#x27;)&lt;/script&gt; &amp; more", rendered_escaped)
+
+            # Tampered or missing CSV must fail closed
+            orig_csv = csv_path.read_text(encoding="utf-8")
+            csv_path.write_text(orig_csv + "extra,row\n", encoding="utf-8")
+            with self.assertRaisesRegex(CombatError, "study_summary.csv"):
+                verify_study_export(out, workers=1)
+            csv_path.unlink()
+            with self.assertRaisesRegex(CombatError, "study_summary.csv"):
+                verify_study_export(out, workers=1)
+            csv_path.write_text(orig_csv, encoding="utf-8")
+
+            # Tampered or missing HTML must fail closed
+            html_path.write_text(orig_html + "<!-- tampered -->", encoding="utf-8")
+            with self.assertRaisesRegex(CombatError, "report.html"):
+                verify_study_export(out, workers=1)
+            html_path.unlink()
+            with self.assertRaisesRegex(CombatError, "report.html"):
+                verify_study_export(out, workers=1)
+            html_path.write_text(orig_html, encoding="utf-8")
+
+            # Restored study passes cleanly
+            self.assertEqual(verify_study_export(out, workers=1), 4)
+            self.assertEqual(render_study_csv(summary), orig_csv)
 
 
 if __name__ == "__main__":

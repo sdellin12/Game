@@ -1,5 +1,8 @@
 """Multi-configuration full-match study runner and aggregate report exporter."""
 
+import csv
+import html
+import io
 import json
 from pathlib import Path
 
@@ -131,6 +134,124 @@ def render_study_markdown(summary: dict) -> str:
         "",
     ])
     return "\n".join(lines)
+
+
+STUDY_CSV_FIELDS = (
+    "slug",
+    "players",
+    "deck",
+    "policy",
+    "requested_matches",
+    "saved_matches",
+    "completed_matches",
+    "incomplete_matches",
+    "rules_draws",
+    "experimental_seat_wins",
+    "p1_wins",
+    "p2_wins",
+    "p3_wins",
+    "p4_wins",
+    "mean_turns",
+    "verified_matches",
+    "failed_jobs_pending_retry",
+)
+
+
+def render_study_csv(summary: dict) -> str:
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(STUDY_CSV_FIELDS)
+    for row in summary["rows"]:
+        players = row["players"]
+        wins = row["winner_by_seat"]
+        writer.writerow([
+            row["slug"],
+            players,
+            row["deck"],
+            row["policy"],
+            row["requested_matches"],
+            row["saved_matches"],
+            row["completed_matches"],
+            row["incomplete_matches"],
+            row["rules_draws"],
+            row["experimental_seat_wins"],
+            wins.get("P1", 0) if players >= 1 else "",
+            wins.get("P2", 0) if players >= 2 else "",
+            wins.get("P3", 0) if players >= 3 else "",
+            wins.get("P4", 0) if players >= 4 else "",
+            row["mean_turns"],
+            "" if row["verified_matches"] is None else row["verified_matches"],
+            row["failed_jobs_pending_retry"],
+        ])
+    return buf.getvalue()
+
+
+def render_study_html(summary: dict) -> str:
+    params = summary["parameters"]
+    totals = summary["totals"]
+    players_str = html.escape(",".join(str(p) for p in params["players"]))
+    decks_str = html.escape(",".join(str(d) for d in params["decks"]))
+    policies_str = html.escape(",".join(str(pol) for pol in params["policies"]))
+    verify_line = (
+        f"<p>Deterministic replay verification: "
+        f"<strong>{totals['verified_matches']}/{totals['saved_matches']}</strong> verified.</p>"
+        if params["verify"] else ""
+    )
+    config_rows = "".join(
+        "<tr>"
+        f"<td><a href='{html.escape(str(row['slug']), quote=True)}/report.html'>"
+        f"{html.escape(str(row['slug']))}</a></td>"
+        f"<td>{row['players']}</td>"
+        f"<td>{html.escape(str(row['deck']))}</td>"
+        f"<td>{html.escape(str(row['policy']))}</td>"
+        f"<td>{row['saved_matches']}</td>"
+        f"<td>{row['experimental_seat_wins']}</td>"
+        f"<td>{html.escape(_format_wins(row['winner_by_seat'], row['players']))}</td>"
+        f"<td>{row['mean_turns']:.2f}</td>"
+        f"<td>{row['incomplete_matches']}</td>"
+        f"<td>{html.escape('n/a' if row['verified_matches'] is None else str(row['verified_matches']))}</td>"
+        "</tr>"
+        for row in summary["rows"]
+    )
+    agg_rows = "".join(
+        "<tr>"
+        f"<td>{int(players_key)}p</td>"
+        f"<td>{agg['saved_matches']}</td>"
+        f"<td>{agg['completed_matches']}</td>"
+        f"<td>{agg['incomplete_matches']}</td>"
+        f"<td>{html.escape(_format_wins(agg['winner_by_seat'], int(players_key)))}</td>"
+        "</tr>"
+        for players_key, agg in summary["aggregate_wins_by_players"].items()
+    )
+    return (
+        "<!doctype html><html lang='en'><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>Crucible full-match study report</title><style>"
+        "body{font:16px system-ui;max-width:1150px;margin:2rem auto;padding:1rem}"
+        "td,th{padding:.5rem;border-bottom:1px solid #ccc;text-align:left}"
+        "table{border-collapse:collapse;width:100%;margin-bottom:1.5rem}</style>"
+        "<h1>Crucible full-match study report</h1>"
+        f"<p>Coverage version: <code>{html.escape(str(summary['coverage_version']))}</code> | "
+        f"Players: <code>{players_str}</code> | Decks: <code>{decks_str}</code> | "
+        f"Policies: <code>{policies_str}</code> | Seeds: <code>{params['seeds']}</code> | "
+        f"Command limit: <code>{params['command_limit']}</code> | Workers: <code>{params['workers']}</code></p>"
+        f"<p>Completed: <strong>{totals['completed_matches']}/{totals['requested_matches']}</strong> | "
+        f"Incomplete: <strong>{totals['incomplete_matches']}</strong> | "
+        f"Rules draws: <strong>{totals['rules_draws']}</strong></p>"
+        f"{verify_line}"
+        "<h2>Per-Configuration Results</h2>"
+        "<table><thead><tr><th>Configuration</th><th>Players</th><th>Deck</th><th>Policy</th>"
+        "<th>Matches</th><th>Exp. seat wins</th><th>Wins by seat</th><th>Mean turns</th>"
+        "<th>Incomplete</th><th>Verified</th></tr></thead>"
+        f"<tbody>{config_rows}</tbody></table>"
+        "<h2>Aggregate Wins by Player Count</h2>"
+        "<table><thead><tr><th>Players</th><th>Total matches</th><th>Completed</th>"
+        "<th>Incomplete</th><th>Aggregate wins by seat</th></tr></thead>"
+        f"<tbody>{agg_rows}</tbody></table>"
+        "<h2>Methodological Limits</h2>"
+        f"<p>{html.escape(str(summary['methodology_note']))}</p>"
+        "</html>"
+    )
 
 
 def run_match_study(
@@ -269,6 +390,12 @@ def run_match_study(
     )
     (output / "study_summary.md").write_text(
         render_study_markdown(study_summary), encoding="utf-8"
+    )
+    (output / "study_summary.csv").write_text(
+        render_study_csv(study_summary), encoding="utf-8", newline="\n"
+    )
+    (output / "report.html").write_text(
+        render_study_html(study_summary), encoding="utf-8", newline="\n"
     )
     return study_summary
 
@@ -462,5 +589,27 @@ def verify_study_export(directory: Path, *, workers: int = 1) -> int:
         raise CombatError(f"study_summary.md verification failed: {exc}") from exc
     if actual_md != expected_md:
         raise CombatError("study_summary.md does not match study_summary.json")
+
+    csv_path = directory / "study_summary.csv"
+    if not csv_path.is_file():
+        raise CombatError("study_summary.csv not found in study directory")
+    try:
+        expected_csv = render_study_csv(summary)
+        actual_csv = csv_path.read_text(encoding="utf-8")
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        raise CombatError(f"study_summary.csv verification failed: {exc}") from exc
+    if actual_csv != expected_csv:
+        raise CombatError("study_summary.csv does not match study_summary.json")
+
+    html_path = directory / "report.html"
+    if not html_path.is_file():
+        raise CombatError("report.html not found in study directory")
+    try:
+        expected_html = render_study_html(summary)
+        actual_html = html_path.read_text(encoding="utf-8")
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        raise CombatError(f"report.html verification failed: {exc}") from exc
+    if actual_html != expected_html:
+        raise CombatError("report.html does not match study_summary.json")
 
     return total_verified
