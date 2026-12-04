@@ -2,7 +2,7 @@
 Updated: 2026-12-03
 
 ## Current checkpoint
-- Main checkpoint: `8053719`; PRs #54 and #56 are merged. The policy study below ran from `ec7dbc4`.
+- Main checkpoint: `fc01516`; PRs #54, #56, #59, #67 and #68 are merged. The policy study below ran from `ec7dbc4`.
 - Combat Lab: deterministic combat batches, positive `--workers`, resumable full-match batches, multi-config `study --verify`, report verification, replay inspector, and Desktop Combat/Full-match tabs.
 - `--workers` is available on `batch`, `matches`, `verify`, and `study`, and in both Desktop tabs. The Desktop **Verify exported report...** button accepts combat and full-match report folders.
 - PR #51 verification: **528 tests passed**; `audit_docs.py`: **0 errors**. The 24-seed 4p study completed and replay-verified **384/384** matches (`0` incomplete, `0` draws).
