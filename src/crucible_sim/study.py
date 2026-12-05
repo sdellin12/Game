@@ -825,3 +825,193 @@ def verify_study_export(directory: Path, *, workers: int = 1) -> int:
         raise CombatError("report.html does not match study_summary.json")
 
     return total_verified
+
+
+def _validate_compare_row(row: object, label: str) -> str:
+    if not isinstance(row, dict):
+        raise CombatError(f"{label} study_summary.json contains a non-object row")
+    slug = _validate_study_slug(row.get("slug"))
+    players = row.get("players")
+    if type(players) is not int or players not in VALID_PLAYERS:
+        raise CombatError(f"invalid {label} row players for {slug!r}")
+    if not isinstance(row.get("deck"), str) or not isinstance(row.get("policy"), str):
+        raise CombatError(f"invalid {label} row deck/policy for {slug!r}")
+    for key in ("saved_matches", "experimental_seat_wins", "incomplete_matches"):
+        if type(row.get(key)) is not int:
+            raise CombatError(f"invalid {label} row {key!r} for {slug!r}")
+    mean_turns = row.get("mean_turns")
+    if type(mean_turns) not in (int, float) or isinstance(mean_turns, bool):
+        raise CombatError(f"invalid {label} row 'mean_turns' for {slug!r}")
+    wins = row.get("winner_by_seat")
+    if not isinstance(wins, dict) or any(type(wins.get(f"P{i}", 0)) is not int for i in range(1, players + 1)):
+        raise CombatError(f"invalid {label} row 'winner_by_seat' for {slug!r}")
+    return slug
+
+
+def _load_study_summary_for_compare(directory: Path, label: str) -> dict:
+    directory = Path(directory)
+    summary_path = directory / "study_summary.json"
+    if not summary_path.is_file():
+        raise CombatError(f"{label} study_summary.json not found in {directory}")
+    try:
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise CombatError(f"invalid {label} study_summary.json: {exc}") from exc
+    if not isinstance(summary, dict) or summary.get("kind") != "match_study":
+        raise CombatError(f"{label} directory is not a match_study report")
+    rows = summary.get("rows")
+    if not isinstance(rows, list) or not rows:
+        raise CombatError(f"{label} study_summary.json must contain a non-empty rows list")
+    totals = summary.get("totals")
+    if not isinstance(totals, dict):
+        raise CombatError(f"{label} study_summary.json is missing a valid totals object")
+    for key in ("saved_matches", "completed_matches", "incomplete_matches", "rules_draws"):
+        if type(totals.get(key)) is not int:
+            raise CombatError(f"{label} study_summary.json has invalid totals.{key}")
+    return summary
+
+
+def compare_study_exports(
+    baseline_dir: Path,
+    candidate_dir: Path,
+    *,
+    verify: bool = False,
+    workers: int = 1,
+) -> dict:
+    """Compare two exported multi-config match studies fail-closed."""
+    if type(verify) is not bool:
+        raise CombatError("verify must be a boolean")
+    if type(workers) is not int or workers < 1:
+        raise CombatError("workers must be a positive integer")
+    baseline_dir = Path(baseline_dir)
+    candidate_dir = Path(candidate_dir)
+    if verify:
+        verify_study_export(baseline_dir, workers=workers)
+        verify_study_export(candidate_dir, workers=workers)
+
+    base = _load_study_summary_for_compare(baseline_dir, "baseline")
+    cand = _load_study_summary_for_compare(candidate_dir, "candidate")
+
+    base_by_slug = {}
+    for row in base["rows"]:
+        slug = _validate_compare_row(row, "baseline")
+        if slug in base_by_slug:
+            raise CombatError(f"duplicate slug in baseline study: {slug!r}")
+        base_by_slug[slug] = row
+    cand_by_slug = {}
+    for row in cand["rows"]:
+        slug = _validate_compare_row(row, "candidate")
+        if slug in cand_by_slug:
+            raise CombatError(f"duplicate slug in candidate study: {slug!r}")
+        cand_by_slug[slug] = row
+
+    if set(base_by_slug) != set(cand_by_slug):
+        only_base = sorted(set(base_by_slug) - set(cand_by_slug))
+        only_cand = sorted(set(cand_by_slug) - set(base_by_slug))
+        raise CombatError(
+            f"study configuration sets differ (baseline-only={only_base}, candidate-only={only_cand})"
+        )
+
+    rows = []
+    for base_row in base["rows"]:
+        slug = base_row["slug"]
+        cand_row = cand_by_slug[slug]
+        players = base_row["players"]
+        if cand_row.get("players") != players:
+            raise CombatError(f"player count mismatch for configuration {slug!r}")
+        seat_deltas = {
+            f"P{i}": cand_row["winner_by_seat"].get(f"P{i}", 0) - base_row["winner_by_seat"].get(f"P{i}", 0)
+            for i in range(1, players + 1)
+        }
+        rows.append({
+            "slug": slug,
+            "players": players,
+            "deck": base_row["deck"],
+            "policy": base_row["policy"],
+            "baseline_saved_matches": base_row["saved_matches"],
+            "candidate_saved_matches": cand_row["saved_matches"],
+            "saved_matches_delta": cand_row["saved_matches"] - base_row["saved_matches"],
+            "baseline_experimental_seat_wins": base_row["experimental_seat_wins"],
+            "candidate_experimental_seat_wins": cand_row["experimental_seat_wins"],
+            "experimental_seat_wins_delta": cand_row["experimental_seat_wins"] - base_row["experimental_seat_wins"],
+            "baseline_mean_turns": base_row["mean_turns"],
+            "candidate_mean_turns": cand_row["mean_turns"],
+            "mean_turns_delta": round(cand_row["mean_turns"] - base_row["mean_turns"], 4),
+            "incomplete_matches_delta": cand_row["incomplete_matches"] - base_row["incomplete_matches"],
+            "winner_by_seat_delta": seat_deltas,
+        })
+
+    totals_delta = {
+        "configurations": len(rows),
+        "saved_matches_delta": cand["totals"]["saved_matches"] - base["totals"]["saved_matches"],
+        "completed_matches_delta": cand["totals"]["completed_matches"] - base["totals"]["completed_matches"],
+        "incomplete_matches_delta": cand["totals"]["incomplete_matches"] - base["totals"]["incomplete_matches"],
+        "rules_draws_delta": cand["totals"]["rules_draws"] - base["totals"]["rules_draws"],
+        "experimental_seat_wins_delta": sum(r["experimental_seat_wins_delta"] for r in rows),
+    }
+
+    return {
+        "kind": "match_study_comparison",
+        "verified": verify,
+        "baseline": {
+            "directory": str(baseline_dir),
+            "coverage_version": base.get("coverage_version"),
+            "run_status": base.get("run_status", "completed"),
+            "totals": base["totals"],
+        },
+        "candidate": {
+            "directory": str(candidate_dir),
+            "coverage_version": cand.get("coverage_version"),
+            "run_status": cand.get("run_status", "completed"),
+            "totals": cand["totals"],
+        },
+        "totals_delta": totals_delta,
+        "rows": rows,
+        "methodology_note": METHODOLOGY_NOTE,
+    }
+
+
+def _signed(value: int) -> str:
+    return f"+{value}" if value > 0 else str(value)
+
+
+def render_study_comparison_markdown(comparison: dict) -> str:
+    td = comparison["totals_delta"]
+    lines = [
+        "# Combat Lab Study Comparison",
+        "",
+        f"- Baseline: `{comparison['baseline']['directory']}` (coverage `v{comparison['baseline']['coverage_version']}`, status `{comparison['baseline']['run_status']}`)",
+        f"- Candidate: `{comparison['candidate']['directory']}` (coverage `v{comparison['candidate']['coverage_version']}`, status `{comparison['candidate']['run_status']}`)",
+        f"- Replay-verified before compare: `{comparison['verified']}`",
+        f"- Totals delta: saved `{_signed(td['saved_matches_delta'])}`, "
+        f"completed `{_signed(td['completed_matches_delta'])}`, "
+        f"incomplete `{_signed(td['incomplete_matches_delta'])}`, "
+        f"exp-seat wins `{_signed(td['experimental_seat_wins_delta'])}`",
+        "",
+        "## Per-Configuration Deltas (Candidate − Baseline)",
+        "",
+        "| Config | Exp-seat wins (B → C) | Delta | Mean turns (B → C) | Delta | Seat-win deltas |",
+        "|---|---:|---:|---:|---:|---|",
+    ]
+    for row in comparison["rows"]:
+        seat_delta_str = ", ".join(
+            f"P{i} {_signed(row['winner_by_seat_delta'].get(f'P{i}', 0))}"
+            for i in range(1, row["players"] + 1)
+        )
+        turns_delta = row["mean_turns_delta"]
+        turns_delta_str = f"+{turns_delta:.2f}" if turns_delta > 0 else f"{turns_delta:.2f}"
+        lines.append(
+            f"| `{row['slug']}` | "
+            f"{row['baseline_experimental_seat_wins']} → {row['candidate_experimental_seat_wins']} | "
+            f"{_signed(row['experimental_seat_wins_delta'])} | "
+            f"{row['baseline_mean_turns']:.2f} → {row['candidate_mean_turns']:.2f} | "
+            f"{turns_delta_str} | {seat_delta_str} |"
+        )
+    lines.extend([
+        "",
+        "## Methodological Limits",
+        "",
+        comparison["methodology_note"],
+        "",
+    ])
+    return "\n".join(lines)

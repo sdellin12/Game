@@ -554,6 +554,87 @@ class MatchStudyTests(unittest.TestCase):
             with self.assertRaisesRegex(CombatError, "invalid child run_status"):
                 verify_study_export(out, workers=1)
 
+    def test_compare_studies_cli_and_fail_closed_checks(self):
+        from crucible_sim.study import compare_study_exports, render_study_comparison_markdown
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "study-a"
+            cand = Path(tmp) / "study-b"
+            other = Path(tmp) / "study-other"
+            diff_out = Path(tmp) / "diff-out"
+
+            run_match_study(
+                base, players=(2,), decks=("control",), policies=("baseline",),
+                seeds=1, command_limit=50, workers=1, verify=True,
+            )
+            run_match_study(
+                cand, players=(2,), decks=("control",), policies=("baseline",),
+                seeds=1, command_limit=50, workers=1, verify=True,
+            )
+            run_match_study(
+                other, players=(2,), decks=("package",), policies=("baseline",),
+                seeds=1, command_limit=50, workers=1, verify=True,
+            )
+
+            # Identical studies yield zero deltas and pass --verify
+            cmp_data = compare_study_exports(base, cand, verify=True, workers=1)
+            self.assertEqual(cmp_data["kind"], "match_study_comparison")
+            self.assertEqual(cmp_data["totals_delta"]["experimental_seat_wins_delta"], 0)
+            self.assertEqual(cmp_data["rows"][0]["mean_turns_delta"], 0.0)
+            self.assertIn("p2-control-baseline", render_study_comparison_markdown(cmp_data))
+
+            # CLI --output writes comparison.json and comparison.md
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                code = cli.main([
+                    "compare-studies", "--baseline", str(base), "--candidate", str(cand),
+                    "--verify", "--workers", "1", "--output", str(diff_out),
+                ])
+            self.assertEqual(code, 0, stderr.getvalue())
+            self.assertTrue((diff_out / "comparison.json").is_file())
+            self.assertTrue((diff_out / "comparison.md").is_file())
+
+            # CLI stdout mode works without --output
+            stdout2 = io.StringIO()
+            with contextlib.redirect_stdout(stdout2):
+                code2 = cli.main(["compare-studies", "--baseline", str(base), "--candidate", str(cand)])
+            self.assertEqual(code2, 0)
+            self.assertIn("# Combat Lab Study Comparison", stdout2.getvalue())
+
+            # Mismatched configuration sets fail closed
+            with self.assertRaisesRegex(CombatError, "configuration sets differ"):
+                compare_study_exports(base, other)
+
+            # Tampered candidate fails closed when verify=True
+            (cand / "study_summary.md").write_text("tampered\n", encoding="utf-8")
+            with self.assertRaises(CombatError):
+                compare_study_exports(base, cand, verify=True, workers=1)
+
+            # Malformed rows (e.g., rows: [null]) fail closed with CombatError in API and exit code 2 in CLI
+            malformed = Path(tmp) / "malformed-study"
+            malformed.mkdir()
+            (malformed / "study_summary.json").write_text(
+                json.dumps({
+                    "kind": "match_study",
+                    "rows": [None],
+                    "totals": {
+                        "saved_matches": 0,
+                        "completed_matches": 0,
+                        "incomplete_matches": 0,
+                        "rules_draws": 0,
+                    },
+                }),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(CombatError, "non-object row"):
+                compare_study_exports(base, malformed)
+            stderr_bad = io.StringIO()
+            with contextlib.redirect_stderr(stderr_bad):
+                bad_rc = cli.main(["compare-studies", "--baseline", str(base), "--candidate", str(malformed)])
+            self.assertEqual(bad_rc, 2)
+            self.assertIn("non-object row", stderr_bad.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

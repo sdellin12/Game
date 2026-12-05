@@ -193,6 +193,13 @@ recomputing completed matches (exit code `130` on `cancel`, `2` on unresolved
 failed jobs, `0` on `completed`/`paused`). Parameter or coverage-version
 mismatches reject resume fail-closed.
 
+To compare two exported multi-config study folders side by side (optionally
+replay-verifying both before computing deltas), use `compare-studies`:
+
+```powershell
+py -3 run_lab.py compare-studies --baseline lab-runs/study-a --candidate lab-runs/study-b --verify --workers 4 --output lab-runs/study-diff
+```
+
 The verified 216-match seat-targeting studies and their limits are documented in
 [the post-PR #46 study report](studies/SEAT_TARGETING_216_POST_PR46_2026-12-03.md)
 (superseding [the prior `3a60e27` baseline study](studies/SEAT_TARGETING_216_2026-12-03.md)).

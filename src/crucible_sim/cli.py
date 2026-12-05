@@ -347,6 +347,12 @@ def main(argv: list[str] | None = None) -> int:
     study.add_argument("--resume", action="store_true", help="resume an existing study directory in place")
     study.add_argument("--output", type=Path, required=True)
     study.add_argument("--verify", action="store_true", help="deterministically replay-verify every exported configuration")
+    cmp_studies = sub.add_parser("compare-studies", help="compare two exported multi-config match studies")
+    cmp_studies.add_argument("--baseline", type=Path, required=True, help="baseline study directory")
+    cmp_studies.add_argument("--candidate", type=Path, required=True, help="candidate study directory")
+    cmp_studies.add_argument("--output", type=Path, help="optional fresh directory for comparison.json and comparison.md")
+    cmp_studies.add_argument("--verify", action="store_true", help="replay-verify both studies before comparing")
+    cmp_studies.add_argument("--workers", type=int, default=1, help="worker processes for verification")
     args = parser.parse_args(argv)
     try:
         if args.command == "verify":
@@ -374,6 +380,30 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"Verified {verify_match_export(args.directory, workers=args.workers)} deterministic match records.")
                 else:
                     print(f"Verified {verify(args.directory, workers=args.workers)} deterministic combat records.")
+        elif args.command == "compare-studies":
+            if args.output is not None and args.output.exists():
+                raise CombatError("output already exists; choose a new directory")
+            from .study import compare_study_exports, render_study_comparison_markdown
+            comparison = compare_study_exports(
+                args.baseline,
+                args.candidate,
+                verify=args.verify,
+                workers=args.workers,
+            )
+            markdown = render_study_comparison_markdown(comparison)
+            if args.output is not None:
+                args.output.mkdir(parents=True)
+                (args.output / "comparison.json").write_text(
+                    json.dumps(comparison, indent=2), encoding="utf-8"
+                )
+                (args.output / "comparison.md").write_text(markdown, encoding="utf-8")
+                print(
+                    f"Compared {comparison['totals_delta']['configurations']} configs "
+                    f"(exp-seat wins delta {comparison['totals_delta']['experimental_seat_wins_delta']:+d}); "
+                    f"summary: {args.output / 'comparison.md'}"
+                )
+            else:
+                print(markdown)
         else:
             if not (args.command == "study" and args.resume) and args.output.exists():
                 raise CombatError("output already exists; choose a new directory")
