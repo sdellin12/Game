@@ -635,6 +635,82 @@ class MatchStudyTests(unittest.TestCase):
             self.assertEqual(bad_rc, 2)
             self.assertIn("non-object row", stderr_bad.getvalue())
 
+    def test_compare_studies_rejects_mismatched_identity_and_invalid_numeric_domains(self):
+        from crucible_sim.study import compare_study_exports
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "study-base"
+            bad = Path(tmp) / "study-bad"
+            bad.mkdir()
+
+            run_match_study(
+                base, players=(2,), decks=("control",), policies=("baseline",),
+                seeds=1, command_limit=50, workers=1, verify=True,
+            )
+            template_text = (base / "study_summary.json").read_text(encoding="utf-8")
+            template = json.loads(template_text)
+
+            def write_candidate_json(data: dict) -> None:
+                (bad / "study_summary.json").write_text(json.dumps(data), encoding="utf-8")
+
+            def assert_rejected(label: str) -> None:
+                with self.subTest(case=label):
+                    with self.assertRaises(CombatError):
+                        compare_study_exports(base, bad)
+                    stderr_buf = io.StringIO()
+                    with contextlib.redirect_stderr(stderr_buf):
+                        rc = cli.main(["compare-studies", "--baseline", str(base), "--candidate", str(bad)])
+                    self.assertEqual(rc, 2)
+                    self.assertTrue(stderr_buf.getvalue().strip())
+
+            # 1. Identity/slug mismatch when verify=False
+            mismatch = json.loads(template_text)
+            mismatch["rows"][0]["deck"] = "package"
+            write_candidate_json(mismatch)
+            assert_rejected("slug-deck-mismatch")
+
+            # 2. Unsupported deck and policy values
+            for key in ("deck", "policy"):
+                unsupported = json.loads(template_text)
+                unsupported["rows"][0][key] = "unknown"
+                write_candidate_json(unsupported)
+                assert_rejected(f"unsupported-{key}")
+
+            # 3. Negative and impossible counts
+            def edit_row(**updates):
+                doc = json.loads(template_text)
+                doc["rows"][0].update(updates)
+                return doc
+
+            for case_name, payload in (
+                ("negative-saved_matches", edit_row(saved_matches=-1)),
+                ("negative-experimental_seat_wins", edit_row(experimental_seat_wins=-1)),
+                ("negative-incomplete_matches", edit_row(incomplete_matches=-1)),
+                ("negative-winner_by_seat", edit_row(winner_by_seat={"P1": -1, "P2": 0})),
+                ("impossible-experimental_seat_wins", edit_row(experimental_seat_wins=1)),
+            ):
+                write_candidate_json(payload)
+                assert_rejected(case_name)
+
+            neg_totals = json.loads(template_text)
+            neg_totals["totals"]["saved_matches"] = -1
+            write_candidate_json(neg_totals)
+            assert_rejected("negative-totals-saved_matches")
+
+            # 4. Non-finite (NaN / Infinity / -Infinity) and negative mean_turns
+            mean_val = template["rows"][0]["mean_turns"]
+            mean_token = f'"mean_turns": {json.dumps(mean_val)}'
+            self.assertIn(mean_token, template_text)
+            for nonfinite in ("NaN", "Infinity", "-Infinity"):
+                (bad / "study_summary.json").write_text(
+                    template_text.replace(mean_token, f'"mean_turns": {nonfinite}', 1),
+                    encoding="utf-8",
+                )
+                assert_rejected(f"nonfinite-{nonfinite}")
+
+            write_candidate_json(edit_row(mean_turns=-1.5))
+            assert_rejected("negative-mean_turns")
+
 
 if __name__ == "__main__":
     unittest.main()

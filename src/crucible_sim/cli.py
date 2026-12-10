@@ -394,7 +394,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.output is not None:
                 args.output.mkdir(parents=True)
                 (args.output / "comparison.json").write_text(
-                    json.dumps(comparison, indent=2), encoding="utf-8"
+                    json.dumps(comparison, indent=2, allow_nan=False), encoding="utf-8"
                 )
                 (args.output / "comparison.md").write_text(markdown, encoding="utf-8")
                 print(

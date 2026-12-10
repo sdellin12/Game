@@ -4,6 +4,7 @@ import csv
 import html
 import io
 import json
+import math
 from pathlib import Path
 import shutil
 import uuid
@@ -827,6 +828,10 @@ def verify_study_export(directory: Path, *, workers: int = 1) -> int:
     return total_verified
 
 
+def _reject_nonfinite_json(token: str) -> None:
+    raise ValueError(f"non-finite JSON constant: {token}")
+
+
 def _validate_compare_row(row: object, label: str) -> str:
     if not isinstance(row, dict):
         raise CombatError(f"{label} study_summary.json contains a non-object row")
@@ -834,17 +839,42 @@ def _validate_compare_row(row: object, label: str) -> str:
     players = row.get("players")
     if type(players) is not int or players not in VALID_PLAYERS:
         raise CombatError(f"invalid {label} row players for {slug!r}")
-    if not isinstance(row.get("deck"), str) or not isinstance(row.get("policy"), str):
-        raise CombatError(f"invalid {label} row deck/policy for {slug!r}")
+    deck = row.get("deck")
+    if deck not in VALID_DECKS:
+        raise CombatError(f"invalid {label} row deck for {slug!r}")
+    policy = row.get("policy")
+    if policy not in POLICIES:
+        raise CombatError(f"invalid {label} row policy for {slug!r}")
+    if slug != f"p{players}-{deck}-{policy}":
+        raise CombatError(
+            f"{label} row slug {slug!r} does not match configuration p{players}-{deck}-{policy}"
+        )
     for key in ("saved_matches", "experimental_seat_wins", "incomplete_matches"):
-        if type(row.get(key)) is not int:
+        val = row.get(key)
+        if type(val) is not int or val < 0:
             raise CombatError(f"invalid {label} row {key!r} for {slug!r}")
+    saved_matches = row["saved_matches"]
+    incomplete_matches = row["incomplete_matches"]
+    experimental_seat_wins = row["experimental_seat_wins"]
+    if incomplete_matches > saved_matches:
+        raise CombatError(f"invalid {label} row incomplete_matches > saved_matches for {slug!r}")
+    completed_matches = saved_matches - incomplete_matches
+    if experimental_seat_wins > completed_matches:
+        raise CombatError(f"invalid {label} row experimental_seat_wins > completed_matches for {slug!r}")
     mean_turns = row.get("mean_turns")
-    if type(mean_turns) not in (int, float) or isinstance(mean_turns, bool):
+    if type(mean_turns) not in (int, float) or not math.isfinite(mean_turns) or mean_turns < 0:
         raise CombatError(f"invalid {label} row 'mean_turns' for {slug!r}")
     wins = row.get("winner_by_seat")
-    if not isinstance(wins, dict) or any(type(wins.get(f"P{i}", 0)) is not int for i in range(1, players + 1)):
+    expected_seats = {f"P{i}" for i in range(1, players + 1)}
+    if (
+        not isinstance(wins, dict)
+        or set(wins) != expected_seats
+        or any(type(count) is not int or count < 0 for count in wins.values())
+    ):
         raise CombatError(f"invalid {label} row 'winner_by_seat' for {slug!r}")
+    total_seat_wins = sum(wins.values())
+    if total_seat_wins > completed_matches or experimental_seat_wins > total_seat_wins:
+        raise CombatError(f"invalid {label} row 'winner_by_seat' sum for {slug!r}")
     return slug
 
 
@@ -854,11 +884,16 @@ def _load_study_summary_for_compare(directory: Path, label: str) -> dict:
     if not summary_path.is_file():
         raise CombatError(f"{label} study_summary.json not found in {directory}")
     try:
-        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        summary = json.loads(
+            summary_path.read_text(encoding="utf-8"),
+            parse_constant=_reject_nonfinite_json,
+        )
     except (OSError, ValueError) as exc:
         raise CombatError(f"invalid {label} study_summary.json: {exc}") from exc
     if not isinstance(summary, dict) or summary.get("kind") != "match_study":
         raise CombatError(f"{label} directory is not a match_study report")
+    if "run_status" in summary and summary["run_status"] not in VALID_STUDY_RUN_STATUSES:
+        raise CombatError(f"{label} study_summary.json has invalid run_status: {summary['run_status']!r}")
     rows = summary.get("rows")
     if not isinstance(rows, list) or not rows:
         raise CombatError(f"{label} study_summary.json must contain a non-empty rows list")
@@ -866,8 +901,13 @@ def _load_study_summary_for_compare(directory: Path, label: str) -> dict:
     if not isinstance(totals, dict):
         raise CombatError(f"{label} study_summary.json is missing a valid totals object")
     for key in ("saved_matches", "completed_matches", "incomplete_matches", "rules_draws"):
-        if type(totals.get(key)) is not int:
+        val = totals.get(key)
+        if type(val) is not int or val < 0:
             raise CombatError(f"{label} study_summary.json has invalid totals.{key}")
+    if totals["completed_matches"] + totals["incomplete_matches"] != totals["saved_matches"]:
+        raise CombatError(f"{label} study_summary.json totals completed+incomplete != saved_matches")
+    if totals["rules_draws"] > totals["completed_matches"]:
+        raise CombatError(f"{label} study_summary.json totals rules_draws > completed_matches")
     return summary
 
 
@@ -905,6 +945,14 @@ def compare_study_exports(
             raise CombatError(f"duplicate slug in candidate study: {slug!r}")
         cand_by_slug[slug] = row
 
+    for label, summary_obj in (("baseline", base), ("candidate", cand)):
+        summary_rows = summary_obj["rows"]
+        summary_totals = summary_obj["totals"]
+        if summary_totals["saved_matches"] != sum(r["saved_matches"] for r in summary_rows):
+            raise CombatError(f"{label} study_summary.json totals.saved_matches does not match rows")
+        if summary_totals["incomplete_matches"] != sum(r["incomplete_matches"] for r in summary_rows):
+            raise CombatError(f"{label} study_summary.json totals.incomplete_matches does not match rows")
+
     if set(base_by_slug) != set(cand_by_slug):
         only_base = sorted(set(base_by_slug) - set(cand_by_slug))
         only_cand = sorted(set(cand_by_slug) - set(base_by_slug))
@@ -917,8 +965,12 @@ def compare_study_exports(
         slug = base_row["slug"]
         cand_row = cand_by_slug[slug]
         players = base_row["players"]
-        if cand_row.get("players") != players:
-            raise CombatError(f"player count mismatch for configuration {slug!r}")
+        if (cand_row.get("players"), cand_row.get("deck"), cand_row.get("policy")) != (
+            players,
+            base_row["deck"],
+            base_row["policy"],
+        ):
+            raise CombatError(f"configuration mismatch for {slug!r}")
         seat_deltas = {
             f"P{i}": cand_row["winner_by_seat"].get(f"P{i}", 0) - base_row["winner_by_seat"].get(f"P{i}", 0)
             for i in range(1, players + 1)
