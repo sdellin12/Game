@@ -36,6 +36,7 @@ Start with PROJECT_STATE.md and AI_HANDOFF.md. Product decisions and rules have 
 | [docs/REQUIREMENTS.md](REQUIREMENTS.md) | Current guide | Canonical product decisions |
 | [docs/RULES_DRAFT.md](RULES_DRAFT.md) | Current guide | Canonical gameplay rules |
 | [docs/SAVE_FORMAT.md](SAVE_FORMAT.md) | Current guide | Current private-save contract |
+| [docs/STARTER_RULES_COVERAGE_AUDIT.md](STARTER_RULES_COVERAGE_AUDIT.md) | Plan/specification | Read status banner; future scope is not implemented scope |
 | [docs/UX_CONTENT_PLAN.md](UX_CONTENT_PLAN.md) | Plan/specification | Read status banner; future scope is not implemented scope |
 | [docs/adr/0001-shared-deterministic-rules-core.md](adr/0001-shared-deterministic-rules-core.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
 | [docs/adr/0002-attack-health-only-combat.md](adr/0002-attack-health-only-combat.md) | Experiment evidence | Checkpoint-specific results; PROJECT_STATE.md owns current status |
