@@ -1,11 +1,11 @@
 # The Crucible - Resume Here
-Updated: 2026-12-04
+Updated: 2026-12-10
 
 ## Current checkpoint
-- Main checkpoint: `98c9bd8`; PRs #81 and #82 merged. Codex is implementing Issue #80 on `codex/issue-80-exiled-card-recovery-v8-migration`.
-- Combat Lab: deterministic combat batches, positive `--workers`, resumable full-match batches, multi-config study and report verification, replay inspector, and Desktop Combat/Full-match/Study tabs.
+- Main checkpoint: `4126fc9`; Issue #80 (exile recovery and v8 save migration) is merged. Compare-studies PR #84 remains under review.
+- Combat Lab: deterministic combat batches, resumable full-match batches, pause/cancel/resume for multi-config studies, report verification, HTML/CSV study exports, replay inspector, and Desktop Combat/Full-match/Study tabs.
 - `--workers` is available on `batch`, `matches`, `verify`, and `study`, and in all three Desktop tabs. The Desktop **Verify exported report...** button accepts combat, full-match, and study folders.
-- Issue #80 checkpoint: full suite **562 tests passed**; `scripts/audit_docs.py`: **0 errors**. V7 native fixture is archived before the v8 model change.
+- Save migration: v8 supports `RecoverExiledCard`; explicit conversion preserves original v1-v7 saves. See `SAVE_FORMAT.md`.
 - Match UI guide/focus flow: see `MATCH_UI_FLOW.md`.
 - Card Studio: versioned tooling, fail-closed profiles, candidate backups, provenance and framing controls; live visual pilot remains unverified (`CARD_STUDIO_REVIEW.md`).
 - Card templates: standard and full-art v1 complete; sources/fixtures are in `design/cards/`.
@@ -35,7 +35,7 @@ Updated: 2026-12-04
 - Edit generators/fixtures, then regenerate artifacts; do not edit generated output.
 - Default to one agent; scope architecture/timing audits separately when needed.
 - Batch at most 2-3 questions when blocked; keep changes and summaries focused.
-- Preserve save compatibility and rollback; see `SAVE_FORMAT.md` (v1-v5 saves/builds).
+- Preserve save compatibility and rollback; see `SAVE_FORMAT.md` (v1-v7 conversions).
 
 ## Verification and handoff
 - Tests: set `PYTHONPATH=src`, then `py -3 -m unittest discover -s tests`.
